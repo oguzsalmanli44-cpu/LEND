@@ -712,4 +712,7 @@ export const RU: Record<string, string> = {
   "Those dates were just booked. Pick other dates.": "Эти даты только что заняли. Выберите другие.",
   "Listing paused. Renters can't see it now.": "Объявление приостановлено. Арендаторы его не видят.",
   "Cancelled": "Отменено",
+  "Continue with Google": "Продолжить с Google",
+  "or with email": "или по почте",
+  "Google sign-in is not switched on yet.": "Вход через Google пока не включён.",
 };

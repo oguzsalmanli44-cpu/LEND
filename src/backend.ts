@@ -34,6 +34,15 @@ export async function signIn(email: string, password: string) {
 }
 export const signOut = () => sb().auth.signOut();
 
+// Opens Google's sign-in page, then comes back to the same LEND address.
+export async function signInWithGoogle() {
+  const { error } = await sb().auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: "select_account" } },
+  });
+  fail(error);
+}
+
 export async function getProfile(id: string) {
   const { data, error } = await sb().from("profiles").select("id, name, points, created_at").eq("id", id).single();
   fail(error);

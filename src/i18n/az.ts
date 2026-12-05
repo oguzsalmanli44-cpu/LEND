@@ -689,4 +689,7 @@ export const AZ: Record<string, string> = {
   "Those dates were just booked. Pick other dates.": "Bu tarixlər indicə tutuldu. Başqa tarix seçin.",
   "Listing paused. Renters can't see it now.": "Elan dayandırıldı. İcarəçilər onu indi görmür.",
   "Cancelled": "Ləğv edilib",
+  "Continue with Google": "Google ilə davam et",
+  "or with email": "və ya e-poçtla",
+  "Google sign-in is not switched on yet.": "Google ilə giriş hələ aktiv deyil.",
 };
