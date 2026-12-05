@@ -47,6 +47,8 @@ import tables from "./photos/tables.jpg";
 import mangal from "./photos/mangal.jpg";
 
 import qrcode from "qrcode-generator";
+import * as api from "./backend";
+import { LIVE } from "./backend";
 import { t, setLang as useLanguage, LANGS, daysLabel, fmtDay, fmtMonthYear } from "./i18n";
 
 // ── Dates ─────────────────────────────────────────────────────────────────
@@ -313,6 +315,15 @@ export default function App() {
     return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   });
   const [rawListings, setListings]    = useState(LISTINGS);
+  const [dbItems, setDbItems]         = useState([]); // real listings from the database
+  const [liveReqs, setLiveReqs]       = useState([]); // real Ask Baku requests
+  const [myRentalsList, setMyRentalsList] = useState([]);
+  const [ownerRentals, setOwnerRentals]   = useState([]);
+  const [convos, setConvos]           = useState([]);
+  const [realMsgs, setRealMsgs]       = useState([]);
+  const [codeInputs, setCodeInputs]   = useState({});
+  const [authError, setAuthError]     = useState("");
+  const [busy, setBusy]               = useState(false);
   const [selected, setSelected]       = useState(null);
   const [ownerView, setOwnerView]     = useState(null); // owner name for the profile screen
   const [range, setRange]             = useState({ start:null, end:null }); // selected rental dates
@@ -326,14 +337,14 @@ export default function App() {
   const [booking, setBooking]         = useState(null);
   const [pickupVideo, setPickupVideo] = useState(null);
   const [requests, setRequests]       = useState(SAMPLE_REQUESTS);
-  const [askForm, setAskForm]         = useState({ what:"", when:t("This weekend"), metro:"28 May", budget:"" });
+  const [askForm, setAskForm]         = useState({ what:"", when:"This weekend", metro:"28 May", budget:"" });
   const [offered, setOffered]         = useState([]);
   const [chats, setChats]             = useState({}); // listing id -> messages
   const [chatWith, setChatWith]       = useState(null); // listing whose owner you're messaging
   const [chatInput, setChatInput]     = useState("");
   const [installEvt, setInstallEvt]   = useState(null); // Android/desktop install prompt
   const [installHelp, setInstallHelp] = useState(false);
-  const [saved, setSaved]             = useState([]);
+  const [saved, setSaved]             = useState(() => { try { return JSON.parse(localStorage.getItem("lend-saved") || "[]"); } catch { return []; } });
   const [user, setUser]               = useState(null); // null = logged out
   const [showAuth, setShowAuth]       = useState(false);
   const [authMode, setAuthMode]       = useState("login"); // login | signup
@@ -367,7 +378,36 @@ export default function App() {
 
   // Listings with their text in the current language.
   const localize = l => ({ ...l, title:t(l.title), desc:t(l.desc), rules:l.rules.map(r=>t(r)), availability:t(l.availability) });
-  const listings = rawListings.map(localize);
+  const listings = [...dbItems, ...rawListings].map(l => ({ ...localize(l), example: LIVE && !l.real }));
+
+  // A database row in the shape the screens use.
+  const fromDb = r => ({
+    id:api.toAppId(r.id), dbId:r.id, real:true, ownerId:r.owner_id, cat:r.cat, title:r.title, desc:r.description || "",
+    photo:r.photo_url, video:r.video_url, owner:r.owner?.name || "LEND", ownerRating:5,
+    ownerJoined:(r.owner?.created_at || r.created_at || "").slice(0,4), city:r.city, metro:r.metro,
+    price:r.price, deposit:r.deposit, retail:r.retail, rules:r.rules || [], rating:5, reviews:0,
+    color:"#1A1A2E", emoji:CATS.find(c=>c.id===r.cat)?.icon || "📦", insured:r.deposit > 0, verified:false,
+    availability:"Available now", bookedDates:[], active:r.active,
+  });
+  const loadUser = async au => {
+    try {
+      const p = await api.getProfile(au.id);
+      let verified = false; try { verified = localStorage.getItem(`lend-verified-${au.id}`) === "1"; } catch {}
+      setUser({ id:au.id, email:au.email, name:p.name || au.email.split("@")[0], points:p.points, joined:p.created_at.slice(0,4), verified });
+    } catch {}
+  };
+  const refreshPoints = () => { if (LIVE && user?.id) api.getProfile(user.id).then(p=>setUser(u=>u ? { ...u, points:p.points } : u)).catch(()=>{}); };
+  const loadRequests = () => api.fetchRequests().then(setLiveReqs).catch(()=>{});
+  useEffect(() => {
+    if (!LIVE) return;
+    api.fetchListings().then(rows => setDbItems(rows.map(fromDb))).catch(() => {});
+    loadRequests();
+    const { data:sub } = api.sb().auth.onAuthStateChange((_e, session) => {
+      setTimeout(() => { if (session?.user) loadUser(session.user); else setUser(null); }, 0);
+    });
+    return () => sub.subscription.unsubscribe();
+  }, []);
+  useEffect(() => { try { localStorage.setItem("lend-saved", JSON.stringify(saved)); } catch {} }, [saved]);
 
   // A kit looks like one listing: combined price (minus the kit discount), deposits and booked days.
   const kitListing = kit => {
@@ -380,7 +420,7 @@ export default function App() {
       owner:t("{n} owners", { n:owners }), ownerRating:5, ownerJoined:"", city:"Baku", metro:items[0].metro,
       price:Math.round(sum("price") * (1 - KIT_DISCOUNT)), fullPrice:sum("price"),
       deposit:sum("deposit"), retail:sum("retail"),
-      rating:+(items.reduce((a, l) => a + l.rating, 0) / items.length).toFixed(1), reviews:sum(t("reviews")),
+      rating:+(items.reduce((a, l) => a + l.rating, 0) / items.length).toFixed(1), reviews:sum("reviews"),
       rules:[t("Each item follows its owner's rules")], insured:items.every(l => l.insured), verified:true,
       availability:t("Available now"), bookedDates:[...new Set(items.flatMap(l => l.bookedDates))],
     };
@@ -421,6 +461,7 @@ export default function App() {
   const days = range.start ? dayDiff(range.start, range.end || range.start) + 1 : 1;
 
   const openListing = item => {
+    if (LIVE && item.real) api.bookedDates(item.dbId).then(ds => setDbItems(xs => xs.map(x => x.id === item.id ? { ...x, bookedDates:ds } : x))).catch(()=>{});
     setSelected(item);
     setRange({ start:null, end:null });
     setDelivery(false);
@@ -446,11 +487,28 @@ export default function App() {
     showNotif(saved.includes(id) ? t("Removed from saved") : t("Saved ❤️"));
   };
 
-  const handleBook = () => {
+  const handleBook = async () => {
     if (!user) { setShowAuth(true); setAuthMode("signup"); return; }
     if (!user.verified) { go("verify"); return; }
     if (!range.start) { showNotif(t("Pick your dates first"), "error"); return; }
     const end = range.end || range.start;
+    if (LIVE && selected.real) {
+      if (selected.ownerId === user.id) { showNotif("This is your own item", "error"); return; }
+      setBusy(true);
+      try {
+        const res = await api.createBooking(selected.dbId, range.start, end, delivery);
+        const raw = dbItems.find(l => l.id === selected.id) || selected;
+        setBooking({ item:raw, real:true, dbId:res.id, start:range.start, end, days:res.days, delivery, split,
+          paid:[true, ...Array(Math.max(0, split-1)).fill(false)], ...quote(raw, res.days, delivery), total:res.total,
+          status:"booked", code:res.code, points:res.days * 10 });
+        setDbItems(xs => xs.map(x => x.id === selected.id ? { ...x, bookedDates:[...x.bookedDates, ...datesBetween(range.start, end)] } : x));
+        setPickupPhotos([null, null, null]); setPickupVideo(null); setBookingDone(true);
+        refreshPoints(); go("booked"); showNotif("Booking confirmed! 🎉");
+      } catch (e) {
+        showNotif(e.message === "DATES_TAKEN" ? "Those dates were just booked. Pick other dates." : e.message, "error");
+      } finally { setBusy(false); }
+      return;
+    }
     const b = { item:rawListings.find(l=>l.id===selected.id) || selected, start:range.start, end, days, delivery, split, paid:[true, ...Array(Math.max(0, split-1)).fill(false)], ...quote(selected, days, delivery) };
     setBooking({ ...b, status:"booked", code:String(Math.floor(100000 + Math.random() * 900000)), points:days * 10 });
     addPoints(days * 10);
@@ -464,7 +522,44 @@ export default function App() {
     showNotif(t("Booking confirmed! 🎉"));
   };
 
-  const handleLogin = () => {
+  useEffect(() => { if (showAuth) setAuthError(""); }, [showAuth]);
+
+  // When the owner scans the code, the booking's status changes on the server.
+  useEffect(() => {
+    if (!LIVE || !booking?.dbId) return;
+    let last = booking.status;
+    const apply = row => {
+      if (!row || row.status === last) return;
+      last = row.status;
+      setBooking(b => b && b.dbId === row.id ? { ...b, status:row.status, pickupAt: row.picked_up_at ? new Date(row.picked_up_at).toTimeString().slice(0,5) : b.pickupAt } : b);
+      if (row.status === "active") showNotif("Pickup confirmed. Enjoy! 🙌");
+      if (row.status === "closed") { refreshPoints(); showNotif("Returned on time: +50 points. Deposit released ✓"); }
+    };
+    const stop = api.watchBooking(booking.dbId, apply);
+    // Backup for networks that block live connections: check every 5 seconds.
+    const timer = setInterval(() => { if (last !== "closed" && last !== "cancelled") api.bookingStatus(booking.dbId).then(apply).catch(()=>{}); }, 5000);
+    return () => { stop(); clearInterval(timer); };
+  }, [booking?.dbId]);
+
+  const handleLogin = async () => {
+    if (LIVE) {
+      const { name, email, password } = authForm;
+      setAuthError("");
+      if (!/^\S+@\S+\.\S+$/.test(email)) { setAuthError(t("Enter a valid email address.")); return; }
+      if (password.length < 6) { setAuthError(t("The password needs at least 6 characters.")); return; }
+      if (authMode === "signup" && !name.trim()) { setAuthError(t("Enter your name.")); return; }
+      setBusy(true);
+      try {
+        if (authMode === "signup") await api.signUp(name.trim(), email.trim(), password);
+        else await api.signIn(email.trim(), password);
+        setShowAuth(false); setAuthForm({ name:"", email:"", password:"" });
+        showNotif(authMode === "signup" ? "Account created! 🎉" : "Welcome back! 👋");
+      } catch (e) {
+        const m = e.message || "";
+        setAuthError(/Invalid login/i.test(m) ? t("Wrong email or password.") : /already registered/i.test(m) ? t("This email already has an account. Log in instead.") : m);
+      } finally { setBusy(false); }
+      return;
+    }
     const u = { name: authForm.name || "Rashid", email: authForm.email || "rashid@email.com", verified: false, joined:"2025", avatar:"R", totalRentals:0, totalEarnings:0, points:0 };
     setUser(u);
     setShowAuth(false);
@@ -475,12 +570,31 @@ export default function App() {
 
   const handleVerifyDone = () => {
     setUser(u => ({ ...u, verified:true }));
+    try { if (user?.id) localStorage.setItem(`lend-verified-${user.id}`, "1"); } catch {}
     setVerifyStep(0);
     go(selected ? "listing" : "home");
     showNotif(t("Identity verified ✓"));
   };
 
-  const submitListing = () => {
+  const submitListing = async () => {
+    if (LIVE) {
+      if (!user) { setAuthMode("signup"); setShowAuth(true); return; }
+      if (!listForm.title.trim()) { showNotif("Give your item a name first", "error"); return; }
+      setBusy(true);
+      try {
+        const photo_url = listForm.photo ? await api.uploadMedia(user.id, listForm.photo) : null;
+        const video_url = listForm.video ? await api.uploadMedia(user.id, listForm.video) : null;
+        const row = await api.createListing({
+          title:listForm.title.trim(), description:listForm.desc, cat:listForm.cat, city:listForm.city,
+          metro:listForm.city === "Baku" ? listForm.metro : null, price:parseInt(listForm.price) || 20,
+          deposit:parseInt(listForm.deposit) || 0, retail:parseInt(listForm.retail) || null,
+          rules:listForm.rules ? listForm.rules.split("\n").map(x=>x.trim()).filter(Boolean) : [], photo_url, video_url,
+        });
+        setDbItems(xs => [fromDb(row), ...xs]);
+        setListStep(4); refreshPoints(); showNotif("Item listed successfully! 🎉");
+      } catch (e) { showNotif(e.message, "error"); } finally { setBusy(false); }
+      return;
+    }
     const newItem = {
       id: Math.max(...rawListings.map(l=>l.id)) + 1,
       cat: listForm.cat,
@@ -510,7 +624,49 @@ export default function App() {
   };
 
   // Items the signed-in user listed this session, followed by demo listings.
-  const myListings = [...listings.filter(l => user && l.owner === user.name), ...DEMO_OWNER_LISTINGS.map(localize)];
+  const myListings = LIVE
+    ? listings.filter(l => l.real && user && l.ownerId === user.id)
+    : [...listings.filter(l => user && l.owner === user.name), ...DEMO_OWNER_LISTINGS.map(localize)];
+
+  const allRequests = [
+    ...liveReqs.map(r => ({ id:"db"+r.id, dbId:r.id, real:true, who:r.author?.name || "LEND", what:r.what, when:r.when_key, metro:r.metro, budget:r.budget,
+      answers:(r.offers || []).length, mine: !!user && r.user_id === user.id, offeredByMe: !!user && (r.offers || []).some(o => o.user_id === user.id) })),
+    ...requests.map(r => ({ ...r, example: LIVE && !r.mine })),
+  ];
+  // Dashboard data from the server.
+  const loadDashboard = () => {
+    if (!LIVE || !user?.id) return;
+    api.myRentals(user.id).then(setMyRentalsList).catch(()=>{});
+    api.rentalsOfMyItems(user.id).then(setOwnerRentals).catch(()=>{});
+    api.myConversations().then(setConvos).catch(()=>{});
+    refreshPoints();
+  };
+  useEffect(() => { if (screen === "dashboard") loadDashboard(); }, [screen, dashTab, user?.id]);
+  const STATUS_LABEL = { booked:"Booked", active:"Picked up", closed:"Deposit back", cancelled:"Cancelled" };
+  const earned = ownerRentals.filter(r => r.status === "closed").reduce((a, r) => a + Math.round(r.total * 0.9), 0);
+  const thisMonth = ownerRentals.filter(r => r.status === "closed" && r.start_date.slice(0,7) === iso(today()).slice(0,7)).reduce((a, r) => a + Math.round(r.total * 0.9), 0);
+  const pending = ownerRentals.filter(r => r.status === "booked" || r.status === "active").reduce((a, r) => a + Math.round(r.total * 0.9), 0);
+  const ownerRows = () => LIVE
+    ? ownerRentals.map(r => ({ id:r.id, item:r.listing?.title || "", renter:r.renter?.name || t("Renter"), days:r.days, total:r.total, date:fmtRange(r.start_date, r.end_date), status:r.status === "closed" ? "completed" : r.status === "booked" ? "pending" : "active", avatar:(r.renter?.name || "R")[0] }))
+    : OWNER_BOOKINGS();
+  const openRealBooking = async r => {
+    try {
+      const code = await api.bookingCode(r.id);
+      const raw = fromDb(r.listing);
+      setBooking({ item:raw, real:true, dbId:r.id, start:r.start_date, end:r.end_date, days:r.days, delivery:r.delivery,
+        split:1, paid:[true], ...quote(raw, r.days, r.delivery), total:r.total, status:r.status, code, points:r.days * 10,
+        pickupAt: r.picked_up_at ? new Date(r.picked_up_at).toTimeString().slice(0,5) : null, rating:r.rating });
+      go("booked");
+    } catch (e) { showNotif(e.message, "error"); }
+  };
+  const confirmCode = async r => {
+    try {
+      const st = await api.confirmHandover(r.id, codeInputs[r.id] || "");
+      setCodeInputs(c => ({ ...c, [r.id]:"" }));
+      showNotif(st === "active" ? "Pickup confirmed. Enjoy! 🙌" : "Return confirmed. Thanks! ✓");
+      loadDashboard();
+    } catch (e) { showNotif(/Wrong code/.test(e.message) ? "That code is not right. Check the renter's screen." : e.message, "error"); }
+  };
 
   // ── LISTING CARD ──────────────────────────────────────────────────────────
   const renderCard = (item, i) => (
@@ -521,6 +677,8 @@ export default function App() {
           {saved.includes(item.id) ? "❤️" : "🤍"}
         </button>
         <div style={{ position:"absolute", top:"12px", left:"12px", display:"flex", gap:"4px" }}>
+          {item.example && <span className="pill-light" style={{ color:"var(--muted)" }}>{t("Example")}</span>}
+          {item.real && item.reviews === 0 && <span className="pill-light">✨ {t("New")}</span>}
           {item.video && <span className="pill-kit">▶ {t("Video")}</span>}
           {item.isKit && inSeason(item) && <span className="pill-kit" style={{ background:"#16A34A" }}>🗓 {t("In season")}</span>}
           {item.isKit ? <span className="pill-kit">🎁 {t("Ready kit")} · −{KIT_DISCOUNT*100}%</span>
@@ -772,29 +930,49 @@ export default function App() {
     setTimeout(() => setChats(c => ({ ...c, [id]: [...(c[id] || []),
       { from:"owner", key: q ? q.reply : "Thanks for your message! I'll answer properly in a few minutes.", vars:{ fee:DELIVERY_FEE, metro:item.metro || item.city } }] })), 1100);
   };
-  const openChat = item => {
+  const openChat = (item, renterId = null, renterName = null) => {
     if (!user) { setAuthMode("signup"); setShowAuth(true); return; }
-    setChatWith(item); setChatInput("");
+    if (LIVE && item.real) {
+      if (item.ownerId === user.id && !renterId) { showNotif("This is your own item", "error"); return; }
+      setRealMsgs([]);
+      setChatWith({ ...item, _renterId:renterId || user.id, _renterName:renterName });
+    } else setChatWith(item);
+    setChatInput("");
   };
+  useEffect(() => {
+    if (!LIVE || !chatWith?.real || !user) return;
+    const rid = chatWith._renterId;
+    const load = () => api.fetchMessages(chatWith.dbId, rid).then(setRealMsgs).catch(()=>{});
+    load();
+    const stop = api.watchMessages(chatWith.dbId, rid, m => setRealMsgs(ms => ms.some(x => x.id === m.id) ? ms : [...ms, m]));
+    const timer = setInterval(load, 4000); // backup when live updates are blocked
+    return () => { stop(); clearInterval(timer); };
+  }, [chatWith?.id, chatWith?._renterId, user?.id]);
   const chatText = m => m.key ? t(m.key, m.vars ? { ...m.vars, metro:t(m.vars.metro) } : undefined) : m.text;
   const renderChat = () => {
     if (!chatWith) return null;
-    const item = findItem(chatWith.id) || chatWith;
-    const msgs = chats[item.id] || [];
-    const submit = () => { const v = chatInput.trim(); if (!v) return; sendChat(item, { text:v }); setChatInput(""); };
+    const item = chatWith.real ? chatWith : (findItem(chatWith.id) || chatWith);
+    const real = LIVE && chatWith.real;
+    const iAmOwner = real && item.ownerId === user?.id;
+    const msgs = real ? realMsgs.map(m => ({ from: m.sender_id === user?.id ? "me" : "owner", text:m.body })) : (chats[item.id] || []);
+    const sendReal = body => api.sendMessage(item.dbId, item._renterId, body)
+      .then(() => api.fetchMessages(item.dbId, item._renterId).then(setRealMsgs))
+      .catch(e => showNotif(e.message, "error"));
+    const submit = () => { const v = chatInput.trim(); if (!v) return; real ? sendReal(v) : sendChat(item, { text:v }); setChatInput(""); };
+    const otherName = iAmOwner ? (item._renterName || t("Renter")) : item.owner;
     return (
       <div className="overlay" onClick={()=>setChatWith(null)} style={{ alignItems:"flex-end" }}>
         <div className="chat" onClick={e=>e.stopPropagation()} role="dialog" aria-label={t("Chat with {o}", { o:item.owner })}>
           <div style={{ display:"flex", alignItems:"center", gap:"12px", padding:"14px 16px", borderBottom:"1px solid var(--line)" }}>
-            <Avatar name={item.owner} size={38} bg="#16A34A" />
+            <Avatar name={otherName} size={38} bg="#16A34A" />
             <div style={{ flex:1, minWidth:0 }}>
-              <div style={{ fontWeight:700, fontSize:"15px", color:"var(--ink)" }}>{item.owner}</div>
+              <div style={{ fontWeight:700, fontSize:"15px", color:"var(--ink)" }}>{otherName}</div>
               <div style={{ fontSize:"12px", color:"var(--muted)", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{item.title}</div>
             </div>
             <button className="btn btn-ghost" onClick={()=>setChatWith(null)} aria-label={t("Close")} style={{ fontSize:"20px", padding:"4px 10px" }}>×</button>
           </div>
           <div className="chat-body">
-            <div style={{ textAlign:"center", fontSize:"11px", color:"var(--muted2)", margin:"4px 0 8px" }}>{t("Demo: the owner answers automatically")}</div>
+            {!real && <div style={{ textAlign:"center", fontSize:"11px", color:"var(--muted2)", margin:"4px 0 8px" }}>{t("Demo: the owner answers automatically")}</div>}
             {msgs.length === 0 && <div style={{ textAlign:"center", fontSize:"13px", color:"var(--muted)", padding:"20px 8px" }}>{t("Ask {o} anything about the item, or tap a quick question below.", { o:item.owner })}</div>}
             {msgs.map((m,i)=>(
               <div key={i} className={`bubble ${m.from}`}>{chatText(m)}</div>
@@ -802,7 +980,7 @@ export default function App() {
           </div>
           <div style={{ display:"flex", gap:"6px", overflowX:"auto", padding:"8px 12px 0" }}>
             {QUICK.map(q=>(
-              <button key={q.key} className="chip" style={{ flexShrink:0 }} onClick={()=>sendChat(item, { key:q.ask, quick:q.key })}>{t(q.ask)}</button>
+              <button key={q.key} className="chip" style={{ flexShrink:0 }} onClick={()=> real ? sendReal(t(q.ask)) : sendChat(item, { key:q.ask, quick:q.key })}>{t(q.ask)}</button>
             ))}
           </div>
           <div style={{ display:"flex", gap:"8px", padding:"10px 12px 14px" }}>
@@ -877,10 +1055,11 @@ export default function App() {
             {authMode==="signup" && (
               <input className="inp" placeholder={t("Full name")} value={authForm.name} onChange={e=>setAuthForm(f=>({...f,name:e.target.value}))} />
             )}
-            <input className="inp" placeholder={t("Email address")} type="email" value={authForm.email} onChange={e=>setAuthForm(f=>({...f,email:e.target.value}))} />
-            <input className="inp" placeholder={t("Password")} type="password" value={authForm.password} onChange={e=>setAuthForm(f=>({...f,password:e.target.value}))} />
-            <button className="btn btn-dark btn-lg btn-full" onClick={handleLogin} style={{ marginTop:"8px" }}>
-              {authMode==="login" ? t("Log in") : t("Create account")}
+            <input className="inp" placeholder={t("Email address")} type="email" autoComplete="email" value={authForm.email} onChange={e=>setAuthForm(f=>({...f,email:e.target.value}))} />
+            <input className="inp" placeholder={t("Password")} type="password" autoComplete={authMode==="login" ? "current-password" : "new-password"} onKeyDown={e=>e.key==="Enter"&&handleLogin()} value={authForm.password} onChange={e=>setAuthForm(f=>({...f,password:e.target.value}))} />
+            {authError && <div role="alert" style={{ background:"#FEE2E2", color:"#991B1B", borderRadius:"10px", padding:"10px 12px", fontSize:"13px" }}>{authError}</div>}
+            <button className="btn btn-dark btn-lg btn-full" onClick={handleLogin} disabled={busy} style={{ marginTop:"8px", opacity: busy ? 0.6 : 1 }}>
+              {busy ? "…" : authMode==="login" ? t("Log in") : t("Create account")}
             </button>
             <div style={{ textAlign:"center", fontSize:"13px", color:"var(--muted)" }}>
               {authMode==="login" ? (t("No account?")+" ") : (t("Already have one?")+" ")}
@@ -889,7 +1068,7 @@ export default function App() {
               </button>
             </div>
 
-            <div style={{ display:"flex", alignItems:"center", gap:"12px", margin:"8px 0" }}>
+            {!LIVE && <><div style={{ display:"flex", alignItems:"center", gap:"12px", margin:"8px 0" }}>
               <div style={{ flex:1, height:"1px", background:"var(--line)" }} />
               <span style={{ fontSize:"12px", color:"var(--muted2)" }}>{t("or continue with")}</span>
               <div style={{ flex:1, height:"1px", background:"var(--line)" }} />
@@ -897,7 +1076,7 @@ export default function App() {
 
             {["🍎 Apple","🔵 Google"].map(p=>(
               <button key={p} className="btn btn-outline btn-full" onClick={handleLogin} style={{ justifyContent:"center" }}>{p}</button>
-            ))}
+            ))}</>}
           </div>
         )}
       </div>
@@ -948,9 +1127,9 @@ export default function App() {
   // ── HOME ──────────────────────────────────────────────────────────────────
   if (screen === "home") return (
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
-      <Header />
-      {showAuth && <AuthModal />}
-      <Notif />{renderChat()}{renderTabs()}
+      {Header({})}
+      {showAuth && AuthModal()}
+      {Notif()}{renderChat()}{renderTabs()}
 
       {/* Hero */}
       <div className="hero" style={{ minHeight:"min(100vh, 860px)", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", padding:"120px 16px 72px", textAlign:"center", position:"relative", overflow:"hidden" }}>
@@ -1087,7 +1266,7 @@ export default function App() {
             <button className="btn btn-green btn-lg" style={{ marginTop:"20px" }} onClick={()=>go("ask")}>{t("Post a request →")}</button>
           </div>
           <div style={{ display:"flex", flexDirection:"column", gap:"10px" }}>
-            {requests.slice(0,3).map(r=>(
+            {allRequests.slice(0,3).map(r=>(
               <div key={r.id} style={{ background:"rgba(255,255,255,0.06)", border:"1px solid rgba(255,255,255,0.1)", borderRadius:"14px", padding:"12px 14px" }}>
                 <div style={{ fontWeight:600, fontSize:"14px" }}>{t(r.what)}</div>
                 <div style={{ fontSize:"12px", color:"rgba(255,255,255,0.55)", marginTop:"4px", display:"flex", gap:"6px", alignItems:"center", flexWrap:"wrap" }}>
@@ -1227,9 +1406,9 @@ export default function App() {
   // ── BROWSE ────────────────────────────────────────────────────────────────
   if (screen === "browse") return (
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
-      <Header minimal />
-      {showAuth && <AuthModal />}
-      <Notif />{renderChat()}{renderTabs()}
+      {Header({ minimal:true })}
+      {showAuth && AuthModal()}
+      {Notif()}{renderChat()}{renderTabs()}
       <div style={{ maxWidth:"1200px", margin:"0 auto", padding:"90px 16px 60px" }}>
         <div style={{ marginBottom:"20px" }}>
           <div className="searchbar" style={{ maxWidth:"520px" }}>
@@ -1302,9 +1481,9 @@ export default function App() {
     const similar = (item.isKit ? kits : listings).filter(l=>l.cat===item.cat && l.id!==item.id).slice(0,3);
     return (
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
-      <Header minimal />
-      {showAuth && <AuthModal />}
-      <Notif />{renderChat()}{renderTabs()}
+      {Header({ minimal:true })}
+      {showAuth && AuthModal()}
+      {Notif()}{renderChat()}{renderTabs()}
       <div style={{ maxWidth:"1100px", margin:"0 auto", padding:"90px 16px 60px" }}>
         <button className="btn btn-ghost" onClick={()=>go("browse")} style={{ marginBottom:"20px" }}>{t("← Back to browse")}</button>
 
@@ -1508,6 +1687,7 @@ export default function App() {
                 </div>
               )}
 
+              {item.example && <div style={{ background:"var(--soft2)", borderRadius:"10px", padding:"10px 12px", fontSize:"12px", color:"var(--muted)", marginBottom:"10px" }}>{t("This is an example item, so booking it is only a demo.")}</div>}
               {!item.isKit && <button className="btn btn-outline btn-full" style={{ marginBottom:"10px" }} onClick={()=>openChat(item)}>💬 {t("Message {o}", { o:item.owner })}</button>}
               <div style={{ textAlign:"center", fontSize:"12px", color:"var(--muted2)" }}>{t("Free cancellation up to 24h before · Secure payment")}</div>
             </div>
@@ -1519,8 +1699,16 @@ export default function App() {
   }
 
   // ── ASK BAKU ──────────────────────────────────────────────────────────────
-  const postRequest = () => {
+  const postRequest = async () => {
     if (!askForm.what.trim()) { showNotif(t("Write what you need first"), "error"); return; }
+    if (LIVE) {
+      if (!user) { setAuthMode("signup"); setShowAuth(true); return; }
+      try {
+        await api.postRequest({ what:askForm.what.trim(), when_key:askForm.when, metro:askForm.metro, budget:parseInt(askForm.budget) || 0 });
+        setAskForm(f => ({ ...f, what:"", budget:"" })); loadRequests(); showNotif("Request posted! Owners nearby will see it.");
+      } catch (e) { showNotif(e.message, "error"); }
+      return;
+    }
     const who = user ? user.name.split(" ")[0] : t("You");
     setRequests(rs => [{ id:Date.now(), who, what:askForm.what.trim(), when:askForm.when, metro:askForm.metro, budget:parseInt(askForm.budget) || 0, answers:0, mine:true }, ...rs]);
     setAskForm(f => ({ ...f, what:"", budget:"" }));
@@ -1532,9 +1720,9 @@ export default function App() {
     const items = saved.map(id => findItem(id)).filter(Boolean);
     return (
       <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
-        <Header minimal />
-        {showAuth && <AuthModal />}
-        <Notif />
+        {Header({ minimal:true })}
+        {showAuth && AuthModal()}
+        {Notif()}
         <div style={{ maxWidth:"1200px", margin:"0 auto", padding:"96px 16px 60px" }}>
           <h1 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"clamp(30px,5vw,44px)", fontWeight:700, color:"var(--ink)", marginBottom:"20px" }}>❤️ {t("Saved")}</h1>
           {items.length === 0 ? (
@@ -1561,9 +1749,9 @@ export default function App() {
     const reviews = [0,1,2].map(i => ({ who:REVIEWERS[(h + i*3) % REVIEWERS.length], text:REVIEW_TEXTS[(h + i) % REVIEW_TEXTS.length], stars: i===2 && first.ownerRating < 4.9 ? 4 : 5 }));
     return (
       <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
-        <Header minimal />
-        {showAuth && <AuthModal />}
-        <Notif />
+        {Header({ minimal:true })}
+        {showAuth && AuthModal()}
+        {Notif()}
         <div style={{ maxWidth:"1000px", margin:"0 auto", padding:"96px 16px 60px" }}>
           <button className="btn btn-ghost" onClick={()=>history.length && selected ? go("listing") : go("browse")} style={{ marginBottom:"16px" }}>{t("← Back")}</button>
           <div className="card" style={{ padding:"24px", display:"flex", gap:"20px", alignItems:"center", flexWrap:"wrap", marginBottom:"28px" }}>
@@ -1602,7 +1790,7 @@ export default function App() {
     listings.forEach((l, i) => { feed.push(l); if (i % 5 === 4 && kits[Math.floor(i/5)]) feed.push(kits[Math.floor(i/5)]); });
     return (
       <div className="feed-wrap"><style>{css}</style>
-        <Notif />
+        {Notif()}
         <div className="feed-top">
           <button className="feed-btn" onClick={()=>go("home")} aria-label={t("← Back")}>←</button>
           <strong>{t("Discover")}</strong>
@@ -1638,9 +1826,9 @@ export default function App() {
 
   if (screen === "ask") return (
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
-      <Header minimal />
-      {showAuth && <AuthModal />}
-      <Notif />{renderChat()}{renderTabs()}
+      {Header({ minimal:true })}
+      {showAuth && AuthModal()}
+      {Notif()}{renderChat()}{renderTabs()}
       <div style={{ maxWidth:"720px", margin:"0 auto", padding:"96px 16px 60px" }}>
         <div style={{ fontSize:"12px", fontWeight:600, color:"#16A34A", letterSpacing:"2px", textTransform:"uppercase", marginBottom:"10px" }}>💬 {t("Ask Baku")}</div>
         <h1 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"clamp(30px,5vw,44px)", fontWeight:700, letterSpacing:"-0.5px", color:"var(--ink)", lineHeight:1.1, textWrap:"balance", marginBottom:"10px" }}>{t("Can't find it? Ask the neighbourhood.")}</h1>
@@ -1675,8 +1863,8 @@ export default function App() {
           <span style={{ fontSize:"12px", color:"var(--muted2)" }}>{t("example requests")}</span>
         </div>
         <div style={{ display:"flex", flexDirection:"column", gap:"10px" }}>
-          {requests.map(r=>{
-            const did = offered.includes(r.id);
+          {allRequests.map(r=>{
+            const did = r.real ? r.offeredByMe : offered.includes(r.id);
             return (
               <div key={r.id} className="card" style={{ padding:"16px 18px", display:"flex", gap:"14px", alignItems:"center", flexWrap:"wrap", animation:"fadeUp 0.3s ease both" }}>
                 <Avatar name={r.who} size={40} bg={r.mine ? "#16A34A" : "#111"} />
@@ -1686,13 +1874,17 @@ export default function App() {
                     <span>{r.who}</span> · <MetroTag station={r.metro} city="Baku" /> · <span>{t(r.when)}</span>{r.budget ? <> · <span>{t("up to ₼{n}/day", { n:r.budget })}</span></> : null}
                   </div>
                   <div style={{ fontSize:"12px", color: r.answers ? "#16A34A" : "var(--muted2)", marginTop:"4px", fontWeight:600 }}>
-                    {r.answers ? t("{n} owners answered", { n:r.answers + (did?1:0) }) : did ? t("{n} owners answered", { n:1 }) : t("No answers yet")}
+                    {r.real ? (r.answers ? t("{n} owners answered", { n:r.answers }) : t("No answers yet"))
+                      : r.answers ? t("{n} owners answered", { n:r.answers + (did?1:0) }) : did ? t("{n} owners answered", { n:1 }) : t("No answers yet")}
+                    {r.example && <span style={{ color:"var(--muted2)", fontWeight:400 }}> · {t("Example")}</span>}
                   </div>
                 </div>
                 {r.mine
                   ? <Badge label={t("Your request")} />
                   : <button className={`btn ${did ? "btn-outline" : "btn-dark"}`} disabled={did}
-                      onClick={()=>{ if (!user) { setAuthMode("signup"); setShowAuth(true); return; } setOffered(o=>[...o, r.id]); showNotif(t("We told {who} you can help 👍", { who:r.who })); }}>
+                      onClick={()=>{ if (!user) { setAuthMode("signup"); setShowAuth(true); return; }
+                        if (r.real) api.offerHelp(r.dbId).then(loadRequests).catch(e=>showNotif(e.message,"error")); else setOffered(o=>[...o, r.id]);
+                        showNotif(t("We told {who} you can help 👍", { who:r.who })); }}>
                       {did ? t("✓ You offered") : t("I have this")}
                     </button>}
               </div>
@@ -1706,8 +1898,8 @@ export default function App() {
   // ── VERIFY IDENTITY ───────────────────────────────────────────────────────
   if (screen === "verify") return (
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
-      <Header minimal />
-      <Notif />{renderChat()}{renderTabs()}
+      {Header({ minimal:true })}
+      {Notif()}{renderChat()}{renderTabs()}
       <div style={{ maxWidth:"560px", margin:"0 auto", padding:"100px 24px 60px" }}>
         <div style={{ textAlign:"center", marginBottom:"40px" }}>
           <div style={{ width:"64px", height:"64px", borderRadius:"20px", background:"var(--g50)", display:"flex", alignItems:"center", justifyContent:"center", margin:"0 auto 16px", fontSize:"28px" }}>🛡</div>
@@ -1774,8 +1966,8 @@ export default function App() {
     const shots = pickupPhotos.filter(Boolean).length;
     return (
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
-      <Header minimal />
-      <Notif />{renderChat()}{renderTabs()}
+      {Header({ minimal:true })}
+      {Notif()}{renderChat()}{renderTabs()}
       <div style={{ maxWidth:"560px", margin:"0 auto", padding:"96px 16px 60px" }}>
         <div style={{ textAlign:"center" }}>
           <div style={{ width:"80px", height:"80px", borderRadius:"50%", background:"var(--g100)", display:"flex", alignItems:"center", justifyContent:"center", margin:"0 auto 20px", fontSize:"36px", color:"#16A34A", animation:"pop 0.5s cubic-bezier(0.34,1.56,0.64,1)" }}>✓</div>
@@ -1858,10 +2050,15 @@ export default function App() {
                     : t("Rental started at {time}. Return by {date}.", { time:booking.pickupAt, date:fmtDate(booking.end) })}
                 </div>
                 <div style={{ fontFamily:"monospace", fontSize:"20px", fontWeight:700, letterSpacing:"4px", color:"var(--ink)", marginBottom:"10px" }}>{booking.code.slice(0,3)} {booking.code.slice(3)}</div>
-                <button className="btn btn-dark" onClick={()=>{
+                {booking.real ? (
+                  <div style={{ fontSize:"13px", color:"var(--muted)", display:"flex", alignItems:"center", gap:"8px" }}>
+                    <span style={{ width:"8px", height:"8px", borderRadius:"50%", background:"#F59E0B", animation:"pulse 1.5s ease infinite" }} />
+                    {t("Waiting for {o} to enter this code. This page updates by itself.", { o:b.item.owner })}
+                  </div>
+                ) : <button className="btn btn-dark" onClick={()=>{
                   if (booking.status === "booked") { setBooking(bk=>({ ...bk, status:"active", pickupAt:new Date().toTimeString().slice(0,5) })); showNotif("Pickup confirmed. Enjoy! 🙌"); }
                   else { setBooking(bk=>({ ...bk, status:"closed" })); addPoints(50); showNotif("Returned on time: +50 points. Deposit released ✓"); }
-                }}>{t(booking.status === "booked" ? "Demo: owner scans pickup code" : "Demo: owner scans return code")}</button>
+                }}>{t(booking.status === "booked" ? "Demo: owner scans pickup code" : "Demo: owner scans return code")}</button>}
               </div>
             </div>
           )}
@@ -1871,7 +2068,7 @@ export default function App() {
               <div style={{ fontSize:"13px", color:"var(--g800)", marginBottom:"6px" }}>{t("Rate {o}", { o:b.item.owner })}</div>
               <div style={{ display:"flex", gap:"4px" }}>
                 {[1,2,3,4,5].map(n=>(
-                  <button key={n} onClick={()=>{ setBooking(bk=>({ ...bk, rating:n })); showNotif("Thanks for your review! ⭐"); }} aria-label={`${n}`}
+                  <button key={n} onClick={()=>{ setBooking(bk=>({ ...bk, rating:n })); if (booking.real) api.rateBooking(booking.dbId, n).catch(()=>{}); showNotif("Thanks for your review! ⭐"); }} aria-label={`${n}`}
                     style={{ background:"none", border:"none", fontSize:"26px", cursor:"pointer", color: (booking.rating||0) >= n ? "#F59E0B" : "var(--muted2)" }}>★</button>
                 ))}
               </div>
@@ -1923,9 +2120,9 @@ export default function App() {
   // ── LIST AN ITEM ──────────────────────────────────────────────────────────
   if (screen === "list") return (
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
-      <Header minimal />
-      {showAuth && <AuthModal />}
-      <Notif />{renderChat()}{renderTabs()}
+      {Header({ minimal:true })}
+      {showAuth && AuthModal()}
+      {Notif()}{renderChat()}{renderTabs()}
       <div style={{ maxWidth:"600px", margin:"0 auto", padding:"100px 24px 60px" }}>
         {!user && (
           <div style={{ background:"var(--y100)", border:"1px solid var(--y200)", borderRadius:"16px", padding:"16px 20px", marginBottom:"24px", display:"flex", alignItems:"center", gap:"12px" }}>
@@ -2115,7 +2312,7 @@ export default function App() {
                 onClick={()=>{ listStep < 3 ? setListStep(s=>s+1) : submitListing(); }}
                 disabled={listStep===0&&!listForm.title}
               >
-                {listStep < 3 ? t("Continue →") : t("Publish listing 🎉")}
+                {listStep < 3 ? t("Continue →") : busy ? t("Publishing…") : t("Publish listing 🎉")}
               </button>
             </div>
           </>
@@ -2138,8 +2335,8 @@ export default function App() {
   // ── DASHBOARD ─────────────────────────────────────────────────────────────
   if (screen === "dashboard" && user) return (
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
-      <Header minimal />
-      <Notif />{renderChat()}{renderTabs()}
+      {Header({ minimal:true })}
+      {Notif()}{renderChat()}{renderTabs()}
       <div className="stack-mobile" style={{ maxWidth:"1100px", margin:"0 auto", padding:"90px 24px 60px", display:"grid", gridTemplateColumns:"220px 1fr", gap:"32px", alignItems:"start" }}>
 
         {/* Sidebar */}
@@ -2170,7 +2367,7 @@ export default function App() {
             </button>
           ))}
           <div style={{ marginTop:"16px", paddingTop:"16px", borderTop:"1px solid var(--line)" }}>
-            <button className="dash-nav-btn" onClick={()=>{ setUser(null); setScreen("home"); showNotif(t("Logged out")); }}>
+            <button className="dash-nav-btn" onClick={()=>{ if (LIVE) api.signOut(); setUser(null); setScreen("home"); showNotif(t("Logged out")); }}>
               <span>←</span> {t("Log out")}
             </button>
           </div>
@@ -2212,9 +2409,9 @@ export default function App() {
 
               <div className="stack-mobile" style={{ display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:"14px", marginBottom:"28px" }}>
                 {[
-                  { label:t("Active bookings"), value:"1", icon:"📅", color:"var(--b50)" },
+                  { label:t("Active bookings"), value: LIVE ? String(myRentalsList.filter(r => r.status === "booked" || r.status === "active").length) : "1", icon:"📅", color:"var(--b50)" },
                   { label:t("Items listed"), value:`${myListings.length}`, icon:"📦", color:"var(--g50)" },
-                  { label:t("Total earned"), value:"₼117", icon:"💰", color:"var(--y100)" },
+                  { label:t("Total earned"), value: LIVE ? `₼${earned}` : "₼117", icon:"💰", color:"var(--y100)" },
                 ].map(s=>(
                   <div key={s.label} className="card" style={{ padding:"20px", background:s.color, border:"none" }}>
                     <div style={{ fontSize:"24px", marginBottom:"8px" }}>{s.icon}</div>
@@ -2226,7 +2423,8 @@ export default function App() {
 
               <h3 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"20px", fontWeight:600, color:"var(--ink)", marginBottom:"16px" }}>{t("Recent activity")}</h3>
               <div className="card" style={{ padding:"20px" }}>
-                {OWNER_BOOKINGS().slice(0,3).map((b,i)=>(
+                {ownerRows().length === 0 && <div style={{ fontSize:"13px", color:"var(--muted)", padding:"8px 0" }}>{t("No rentals of your items yet.")}</div>}
+                {ownerRows().slice(0,3).map((b,i)=>(
                   <div key={b.id} style={{ display:"flex", alignItems:"center", gap:"14px", padding:"12px 0", borderBottom: i<2?"1px solid var(--line)":"none" }}>
                     <Avatar name={b.avatar} size={38} bg={b.status==="active"?"#16A34A":b.status==="pending"?"#F59E0B":"var(--muted)"} />
                     <div style={{ flex:1 }}>
@@ -2246,7 +2444,56 @@ export default function App() {
           {dashTab === "bookings" && (
             <div style={{ animation:"fadeUp 0.3s ease" }}>
               <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"28px", fontWeight:700, color:"var(--ink)", marginBottom:"24px" }}>{t("My Bookings")}</h2>
-              <div style={{ display:"flex", flexDirection:"column", gap:"12px" }}>
+              {LIVE && (
+                <div style={{ display:"flex", flexDirection:"column", gap:"12px", marginBottom:"28px" }}>
+                  {myRentalsList.map(r=>{
+                    const it = localize(fromDb(r.listing));
+                    return (
+                      <div key={r.id} className="card" style={{ padding:"14px 16px", display:"flex", alignItems:"center", gap:"14px", flexWrap:"wrap" }}>
+                        <div style={{ width:"64px", flexShrink:0 }}><ItemPhoto item={it} height="56px" radius="12px" emojiSize={26} /></div>
+                        <div style={{ flex:"1 1 180px", minWidth:0 }}>
+                          <div style={{ fontWeight:600, fontSize:"15px", color:"var(--ink)" }}>{it.title}</div>
+                          <div style={{ fontSize:"13px", color:"var(--muted2)" }}>{t("by {o}", { o:it.owner })} · {fmtRange(r.start_date, r.end_date)} · {daysLabel(r.days)}</div>
+                        </div>
+                        <div style={{ textAlign:"right" }}>
+                          <div style={{ fontWeight:700, color:"var(--ink)" }}>₼{r.total}</div>
+                          <Badge label={t(STATUS_LABEL[r.status])} color={r.status==="cancelled" ? "var(--soft2)" : "var(--g100)"} text={r.status==="cancelled" ? "var(--muted)" : "#16A34A"} />
+                          <div style={{ display:"flex", gap:"4px", justifyContent:"flex-end", marginTop:"4px" }}>
+                            {r.status !== "cancelled" && <button className="btn btn-ghost" style={{ padding:"4px 8px", fontSize:"12px" }} onClick={()=>openRealBooking(r)}>{t("Show QR →")}</button>}
+                            {r.status === "booked" && <button className="btn btn-ghost" style={{ padding:"4px 8px", fontSize:"12px", color:"#EF4444" }} onClick={()=>api.cancelBooking(r.id).then(()=>{ showNotif("Booking cancelled"); loadDashboard(); }).catch(e=>showNotif(e.message,"error"))}>{t("Cancel")}</button>}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {myRentalsList.length === 0 && <div className="card" style={{ padding:"20px", textAlign:"center", fontSize:"14px", color:"var(--muted)" }}>{t("No bookings yet")} · <button className="btn btn-ghost" style={{ color:"#16A34A", padding:"2px 6px" }} onClick={()=>go("browse")}>{t("Browse items")}</button></div>}
+
+                  <h3 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"22px", fontWeight:700, color:"var(--ink)", marginTop:"16px" }}>{t("Rentals of your items")}</h3>
+                  <p style={{ fontSize:"13px", color:"var(--muted)", marginTop:"-6px" }}>{t("When the renter comes, type the 6-digit code from their screen. First time starts the rental, second time ends it.")}</p>
+                  {ownerRentals.length === 0 && <div className="card" style={{ padding:"20px", textAlign:"center", fontSize:"14px", color:"var(--muted)" }}>{t("No rentals of your items yet.")}</div>}
+                  {ownerRentals.map(r=>(
+                    <div key={r.id} className="card" style={{ padding:"14px 16px", display:"grid", gap:"10px" }}>
+                      <div style={{ display:"flex", alignItems:"center", gap:"12px", flexWrap:"wrap" }}>
+                        <Avatar name={r.renter?.name || "R"} size={38} bg="#111" />
+                        <div style={{ flex:"1 1 180px", minWidth:0 }}>
+                          <div style={{ fontWeight:600, fontSize:"14px", color:"var(--ink)" }}>{r.renter?.name || t("Renter")} · <span style={{ fontWeight:400 }}>{r.listing?.title}</span></div>
+                          <div style={{ fontSize:"12px", color:"var(--muted)" }}>{fmtRange(r.start_date, r.end_date)} · {daysLabel(r.days)} · ₼{r.total}{r.delivery ? " · " + t("Delivery") : ""}</div>
+                        </div>
+                        <Badge label={t(STATUS_LABEL[r.status])} color={r.status==="cancelled" ? "var(--soft2)" : "var(--g100)"} text={r.status==="cancelled" ? "var(--muted)" : "#16A34A"} />
+                      </div>
+                      {(r.status === "booked" || r.status === "active") && (
+                        <div style={{ display:"flex", gap:"8px", flexWrap:"wrap" }}>
+                          <label htmlFor={`code-${r.id}`} className="sr-only">{t("Code")}</label>
+                          <input id={`code-${r.id}`} className="inp" inputMode="numeric" maxLength={7} placeholder="123 456" value={codeInputs[r.id] || ""} onChange={e=>setCodeInputs(c=>({ ...c, [r.id]:e.target.value }))} style={{ flex:"1 1 120px", fontFamily:"monospace", fontSize:"18px", letterSpacing:"3px" }} />
+                          <button className="btn btn-green" onClick={()=>confirmCode(r)}>{t(r.status === "booked" ? "Confirm pickup" : "Confirm return")}</button>
+                          <button className="btn btn-outline" onClick={()=>openChat(localize(fromDb(r.listing)), r.renter_id, r.renter?.name)}>💬</button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!LIVE && <div style={{ display:"flex", flexDirection:"column", gap:"12px" }}>
                 {booking ? (
                   <div className="card" style={{ padding:"16px 20px", display:"flex", alignItems:"center", gap:"16px" }}>
                     <div style={{ width:"64px", flexShrink:0 }}><ItemPhoto item={booking.item} height="56px" radius="12px" emojiSize={26} /></div>
@@ -2268,7 +2515,7 @@ export default function App() {
                     <button className="btn btn-green btn-lg" onClick={()=>setScreen("browse")}>{t("Browse items")}</button>
                   </div>
                 )}
-              </div>
+              </div>}
             </div>
           )}
 
@@ -2290,7 +2537,10 @@ export default function App() {
                       <Badge label={item.availability} color="var(--g100)" text="#16A34A" />
                       <div style={{ display:"flex", gap:"6px" }}>
                         <button className="btn btn-ghost" style={{ padding:"4px 10px", fontSize:"12px" }}>{t("Edit")}</button>
-                        <button className="btn btn-ghost" style={{ padding:"4px 10px", fontSize:"12px", color:"#EF4444" }}>{t("Pause")}</button>
+                        <button className="btn btn-ghost" style={{ padding:"4px 10px", fontSize:"12px", color:"#EF4444" }} onClick={()=>{
+                          if (!item.real) return;
+                          api.setListingActive(item.dbId, false).then(()=>{ setDbItems(xs=>xs.filter(x=>x.id!==item.id)); showNotif("Listing paused. Renters can't see it now."); }).catch(e=>showNotif(e.message,"error"));
+                        }}>{t("Pause")}</button>
                       </div>
                     </div>
                   </div>
@@ -2303,7 +2553,7 @@ export default function App() {
             <div style={{ animation:"fadeUp 0.3s ease" }}>
               <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"28px", fontWeight:700, color:"var(--ink)", marginBottom:"24px" }}>{t("Earnings")}</h2>
               <div className="stack-mobile" style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:"14px", marginBottom:"28px" }}>
-                {[["₼117",t("This month")],["₼892",t("All time")],["₼35",t("Pending payout")]].map(([v,l])=>(
+                {(LIVE ? [[`₼${thisMonth}`,t("This month")],[`₼${earned}`,t("All time")],[`₼${pending}`,t("Pending payout")]] : [["₼117",t("This month")],["₼892",t("All time")],["₼35",t("Pending payout")]]).map(([v,l])=>(
                   <div key={l} className="card" style={{ padding:"20px" }}>
                     <div style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"32px", fontWeight:700, color:"var(--ink)", marginBottom:"4px" }}>{v}</div>
                     <div style={{ fontSize:"13px", color:"var(--muted)" }}>{l}</div>
@@ -2313,7 +2563,7 @@ export default function App() {
 
               <div className="card" style={{ padding:"20px", marginBottom:"20px" }}>
                 <div style={{ fontWeight:600, fontSize:"16px", color:"var(--ink)", marginBottom:"16px" }}>{t("Transaction history")}</div>
-                {OWNER_BOOKINGS().map((b,i)=>(
+                {ownerRows().map((b,i)=>(
                   <div key={b.id} style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"12px 0", borderBottom: i<3?"1px solid var(--line)":"none" }}>
                     <div>
                       <div style={{ fontSize:"14px", fontWeight:500, color:"var(--ink)" }}>{b.renter} · {t(b.item)}</div>
@@ -2338,14 +2588,32 @@ export default function App() {
           {dashTab === "messages" && (
             <div style={{ animation:"fadeUp 0.3s ease" }}>
               <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"28px", fontWeight:700, color:"var(--ink)", marginBottom:"24px" }}>{t("Messages")}</h2>
-              {Object.keys(chats).length === 0 ? (
+              {LIVE && convos.length > 0 && (
+                <div className="card" style={{ padding:"6px 16px", marginBottom:"16px" }}>
+                  {convos.map((c, i)=>{
+                    const it = findItem(api.toAppId(c.listing_id)); if (!it) return null;
+                    const iAmRenter = c.renter_id === user?.id;
+                    const other = iAmRenter ? it.owner : (c.renter?.name || t("Renter"));
+                    return (
+                      <button key={c.listing_id + ":" + c.renter_id} type="button" onClick={()=>openChat(it, c.renter_id, c.renter?.name)} style={{ display:"flex", alignItems:"center", gap:"12px", width:"100%", padding:"12px 0", background:"none", border:"none", borderBottom: i<convos.length-1?"1px solid var(--line)":"none", cursor:"pointer", textAlign:"left", fontFamily:"inherit" }}>
+                        <Avatar name={other} size={42} bg="#16A34A" />
+                        <div style={{ flex:1, minWidth:0 }}>
+                          <div style={{ fontWeight:600, fontSize:"14px", color:"var(--ink)" }}>{other} · <span style={{ fontWeight:400, color:"var(--muted)" }}>{it.title}</span></div>
+                          <div style={{ fontSize:"13px", color:"var(--muted)", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{c.sender_id === user?.id ? t("You") + ": " : ""}{c.body}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {Object.keys(chats).length === 0 && !(LIVE && convos.length > 0) ? (
                 <div className="card" style={{ padding:"32px", textAlign:"center" }}>
                   <div style={{ fontSize:"36px", marginBottom:"8px" }}>💬</div>
                   <div style={{ fontWeight:600, color:"var(--ink)", marginBottom:"4px" }}>{t("No messages yet")}</div>
                   <div style={{ fontSize:"13px", color:"var(--muted)", marginBottom:"16px" }}>{t("Open any item and tap “Message” to ask the owner a question.")}</div>
                   <button className="btn btn-green" onClick={()=>go("browse")}>{t("Browse items")}</button>
                 </div>
-              ) : (
+              ) : Object.keys(chats).length > 0 && (
                 <div className="card" style={{ padding:"6px 16px" }}>
                   {Object.entries(chats).map(([id, msgs], i, arr)=>{
                     const it = findItem(Number(id)); if (!it) return null;

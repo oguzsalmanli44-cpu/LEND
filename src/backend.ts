@@ -1,0 +1,194 @@
+// Talks to LEND's Supabase project: accounts, listings, bookings, chat and Ask Baku.
+// The real backend is used on the website (vercel.app, localhost). Inside Claude's
+// preview the app runs in demo mode, because that page cannot reach other servers.
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { SUPABASE_URL, SUPABASE_KEY } from "./supabase-config";
+
+export const LIVE = typeof location !== "undefined"
+  && /(\.vercel\.app|\.lend\.az|^lend\.az|^localhost|^127\.0\.0\.1)$/.test(location.hostname);
+
+let client: SupabaseClient | null = null;
+export const sb = (): SupabaseClient => {
+  if (!client) client = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+  return client;
+};
+
+// App ids for real listings start at 100000 so they never clash with the example items.
+export const ID_OFFSET = 100000;
+export const toAppId = (dbId: number) => ID_OFFSET + dbId;
+export const toDbId = (appId: number) => appId - ID_OFFSET;
+export const isReal = (appId: number) => appId >= ID_OFFSET && appId < ID_OFFSET * 10;
+
+const fail = (error: any) => { if (error) throw new Error(error.message || String(error)); };
+
+// ── Accounts ─────────────────────────────────────────────────────────────────
+export async function signUp(name: string, email: string, password: string) {
+  const { data, error } = await sb().auth.signUp({ email, password, options: { data: { name } } });
+  fail(error);
+  return data.session;
+}
+export async function signIn(email: string, password: string) {
+  const { data, error } = await sb().auth.signInWithPassword({ email, password });
+  fail(error);
+  return data.session;
+}
+export const signOut = () => sb().auth.signOut();
+
+export async function getProfile(id: string) {
+  const { data, error } = await sb().from("profiles").select("id, name, points, created_at").eq("id", id).single();
+  fail(error);
+  return data;
+}
+
+// ── Listings ─────────────────────────────────────────────────────────────────
+const LISTING_COLS = "id, owner_id, title, description, cat, city, metro, price, deposit, retail, rules, photo_url, video_url, active, created_at, owner:profiles!listings_owner_id_fkey(name, created_at)";
+
+export async function fetchListings() {
+  const { data, error } = await sb().from("listings").select(LISTING_COLS).eq("active", true).order("created_at", { ascending: false }).limit(200);
+  fail(error);
+  return data || [];
+}
+
+export async function bookedDates(dbId: number) {
+  const { data, error } = await sb().rpc("booked_ranges", { lid: dbId });
+  fail(error);
+  const out: string[] = [];
+  for (const r of data || []) {
+    for (let d = new Date(r.start_date + "T00:00:00"); d <= new Date(r.end_date + "T00:00:00"); d.setDate(d.getDate() + 1)) {
+      out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+    }
+  }
+  return out;
+}
+
+// Upload a photo (data URL) or video (blob URL) into the person's own folder.
+export async function uploadMedia(userId: string, url: string) {
+  const blob = await (await fetch(url)).blob();
+  const ext = (blob.type.split("/")[1] || "bin").replace("quicktime", "mov").replace("jpeg", "jpg");
+  const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const { error } = await sb().storage.from("listing-media").upload(path, blob, { contentType: blob.type, upsert: false });
+  fail(error);
+  return sb().storage.from("listing-media").getPublicUrl(path).data.publicUrl;
+}
+
+export async function createListing(row: Record<string, unknown>) {
+  const { data, error } = await sb().from("listings").insert(row).select(LISTING_COLS).single();
+  fail(error);
+  return data;
+}
+
+export async function setListingActive(dbId: number, active: boolean) {
+  const { error } = await sb().from("listings").update({ active }).eq("id", dbId);
+  fail(error);
+}
+
+// ── Bookings ─────────────────────────────────────────────────────────────────
+export async function createBooking(dbListingId: number, start: string, end: string, delivery: boolean) {
+  const { data, error } = await sb().from("bookings")
+    .insert({ listing_id: dbListingId, start_date: start, end_date: end, delivery })
+    .select("id, days, total, status").single();
+  if (error) {
+    if ((error as any).code === "23P01") throw new Error("DATES_TAKEN");
+    fail(error);
+  }
+  const code = await bookingCode(data!.id);
+  return { ...data!, code };
+}
+
+export async function bookingCode(bookingId: number) {
+  const { data, error } = await sb().from("booking_codes").select("code").eq("booking_id", bookingId).single();
+  fail(error);
+  return data!.code as string;
+}
+
+const BOOKING_COLS = "id, listing_id, renter_id, start_date, end_date, delivery, days, total, status, picked_up_at, rating, created_at, listing:listings!inner(" + LISTING_COLS + "), renter:profiles!bookings_renter_id_fkey(name)";
+
+export async function myRentals(userId: string) {
+  const { data, error } = await sb().from("bookings").select(BOOKING_COLS).eq("renter_id", userId).order("created_at", { ascending: false });
+  fail(error);
+  return data || [];
+}
+
+export async function rentalsOfMyItems(userId: string) {
+  const { data, error } = await sb().from("bookings").select(BOOKING_COLS).eq("listing.owner_id", userId).order("created_at", { ascending: false });
+  fail(error);
+  return data || [];
+}
+
+export async function confirmHandover(bookingId: number, code: string) {
+  const { data, error } = await sb().rpc("confirm_handover", { bid: bookingId, entered: code });
+  fail(error);
+  return data as string;
+}
+export async function cancelBooking(bookingId: number) {
+  const { error } = await sb().rpc("cancel_booking", { bid: bookingId });
+  fail(error);
+}
+export async function rateBooking(bookingId: number, stars: number) {
+  const { error } = await sb().rpc("rate_booking", { bid: bookingId, stars });
+  fail(error);
+}
+
+export async function bookingStatus(bookingId: number) {
+  const { data, error } = await sb().from("bookings").select("id, status, picked_up_at").eq("id", bookingId).single();
+  fail(error);
+  return data;
+}
+
+// Live updates for one booking (the owner scanning the code changes its status).
+export function watchBooking(bookingId: number, onChange: (row: any) => void) {
+  const ch = sb().channel(`booking-${bookingId}`)
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "bookings", filter: `id=eq.${bookingId}` }, p => onChange(p.new))
+    .subscribe();
+  return () => { sb().removeChannel(ch); };
+}
+
+// ── Chat ─────────────────────────────────────────────────────────────────────
+export async function fetchMessages(dbListingId: number, renterId: string) {
+  const { data, error } = await sb().from("messages").select("id, sender_id, body, created_at")
+    .eq("listing_id", dbListingId).eq("renter_id", renterId).order("created_at");
+  fail(error);
+  return data || [];
+}
+export async function sendMessage(dbListingId: number, renterId: string, body: string) {
+  const { error } = await sb().from("messages").insert({ listing_id: dbListingId, renter_id: renterId, body });
+  fail(error);
+}
+export function watchMessages(dbListingId: number, renterId: string, onNew: (row: any) => void) {
+  const ch = sb().channel(`chat-${dbListingId}-${renterId}`)
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `listing_id=eq.${dbListingId}` }, p => {
+      if ((p.new as any).renter_id === renterId) onNew(p.new);
+    })
+    .subscribe();
+  return () => { sb().removeChannel(ch); };
+}
+// All conversations I'm part of, newest first, one entry per (listing, renter).
+export async function myConversations() {
+  const { data, error } = await sb().from("messages")
+    .select("listing_id, renter_id, sender_id, body, created_at, renter:profiles!messages_renter_id_fkey(name)")
+    .order("created_at", { ascending: false }).limit(300);
+  fail(error);
+  const seen = new Set<string>(); const out: any[] = [];
+  for (const m of data || []) {
+    const k = `${m.listing_id}:${m.renter_id}`;
+    if (!seen.has(k)) { seen.add(k); out.push(m); }
+  }
+  return out;
+}
+
+// ── Ask Baku ─────────────────────────────────────────────────────────────────
+export async function fetchRequests() {
+  const { data, error } = await sb().from("requests")
+    .select("id, user_id, what, when_key, metro, budget, created_at, author:profiles!requests_user_id_fkey(name), offers(user_id)")
+    .order("created_at", { ascending: false }).limit(50);
+  fail(error);
+  return data || [];
+}
+export async function postRequest(row: { what: string; when_key: string; metro: string; budget: number }) {
+  const { error } = await sb().from("requests").insert(row);
+  fail(error);
+}
+export async function offerHelp(requestId: number) {
+  const { error } = await sb().from("offers").insert({ request_id: requestId });
+  if (error && (error as any).code !== "23505") fail(error);
+}
