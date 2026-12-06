@@ -60,7 +60,7 @@ export async function getProfile(id: string) {
 }
 
 // ── Listings ─────────────────────────────────────────────────────────────────
-const LISTING_COLS = "id, owner_id, title, description, cat, city, metro, price, deposit, retail, rules, photo_url, video_url, active, created_at, owner:profiles!listings_owner_id_fkey(name, created_at, avatar_url)";
+const LISTING_COLS = "id, owner_id, title, description, cat, city, metro, price, price_week, price_month, monthly, deposit, retail, rules, photo_url, video_url, active, created_at, owner:profiles!listings_owner_id_fkey(name, created_at, avatar_url)";
 
 export async function fetchListings() {
   const { data, error } = await sb().from("listings").select(LISTING_COLS).eq("active", true).order("created_at", { ascending: false }).limit(200);
@@ -131,6 +131,7 @@ export async function createBooking(dbListingId: number, start: string, end: str
     .select("id, days, total, status").single();
   if (error) {
     if ((error as any).code === "23P01") throw new Error("DATES_TAKEN");
+    if ((error as any).code === "22023") throw new Error("TOO_LONG");
     fail(error);
   }
   const code = await bookingCode(data!.id);

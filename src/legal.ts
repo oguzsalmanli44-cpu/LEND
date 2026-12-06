@@ -1,7 +1,7 @@
 // Privacy Policy and Terms of Use, in Azerbaijani, Russian and English.
 // Put LEND's public contact email here when it exists. While it is empty, the pages show a notice instead.
 export const CONTACT_EMAIL = "";
-export const LEGAL_UPDATED = { az: "6 dekabr 2026", ru: "6 декабря 2026", en: "6 December 2026" };
+export const LEGAL_UPDATED = { az: "7 dekabr 2026", ru: "7 декабря 2026", en: "7 December 2026" };
 
 type Section = [string, string[]];
 type Doc = { title: string; intro: string; sections: Section[]; noEmail: string; contactLabel: string; updated: string };
@@ -161,7 +161,7 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Not allowed: weapons, drugs or medicines, alcohol and tobacco, stolen or counterfeit goods, animals, and anything that needs a licence the renter does not have.",
         ]],
         ["4. Booking and price", [
-          "The price shown when you book is the full price: the daily price times the number of days, minus discounts (10% from 3 days, 20% from 7 days), plus a 10% service fee, a ₼5 protection fee when the item has a deposit, and ₼10 for delivery if chosen.",
+          "The price shown when you book is the full price: the owner's price per day for the length you choose (the daily price, a lower weekly price from 7 days, or a lower monthly price from 28 days if the owner allows monthly rentals) times the number of days, plus a 10% service fee, a ₼5 protection fee when the item has a deposit, and ₼10 for delivery if chosen.",
           "During the testing phase LEND does not take online payments. The renter pays the owner directly, usually in cash at pickup, and the deposit is agreed between them and held by the owner until the item comes back.",
         ]],
         ["5. Handover and return", [
@@ -214,7 +214,7 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Qadağandır: silah, narkotik və ya dərman, spirtli içki və tütün, oğurlanmış və ya saxta mallar, heyvanlar və icarəçinin olmadığı lisenziya tələb edən hər şey.",
         ]],
         ["4. Sifariş və qiymət", [
-          "Sifariş zamanı göstərilən qiymət tam qiymətdir: gündəlik qiymət vurulsun günlərin sayına, çıxılsın endirimlər (3 gündən 10%, 7 gündən 20%), üstəgəl 10% xidmət haqqı, əşyanın depoziti varsa ₼5 qoruma haqqı və seçilibsə ₼10 çatdırılma.",
+          "Sifariş zamanı göstərilən qiymət tam qiymətdir: seçdiyiniz müddət üçün sahibin gündəlik qiyməti (adi qiymət, 7 gündən aşağı həftəlik qiymət və ya sahib aylıq icarəyə icazə veribsə, 28 gündən aşağı aylıq qiymət) vurulsun günlərin sayına, üstəgəl 10% xidmət haqqı, əşyanın depoziti varsa ₼5 qoruma haqqı və seçilibsə ₼10 çatdırılma.",
           "Sınaq mərhələsində LEND onlayn ödəniş qəbul etmir. İcarəçi ödənişi birbaşa sahibə, adətən götürərkən nağd edir; depozit tərəflər arasında razılaşdırılır və əşya qaytarılana qədər sahibdə qalır.",
         ]],
         ["5. Təhvil və qaytarma", [
@@ -267,7 +267,7 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Запрещено: оружие, наркотики и лекарства, алкоголь и табак, краденые и поддельные товары, животные, а также всё, что требует лицензии, которой нет у арендатора.",
         ]],
         ["4. Бронирование и цена", [
-          "Цена при бронировании — полная: цена за день, умноженная на число дней, минус скидки (10% от 3 дней, 20% от 7 дней), плюс сервисный сбор 10%, плата за защиту ₼5, если у вещи есть залог, и ₼10 за доставку, если она выбрана.",
+          "Цена при бронировании — полная: цена владельца за день для выбранного срока (обычная, более низкая недельная от 7 дней или месячная от 28 дней, если владелец разрешает аренду на месяц), умноженная на число дней, плюс сервисный сбор 10%, плата за защиту ₼5, если у вещи есть залог, и ₼10 за доставку, если она выбрана.",
           "На этапе тестирования LEND не принимает онлайн-оплату. Арендатор платит владельцу напрямую, обычно наличными при получении; залог стороны согласуют между собой, и он хранится у владельца до возврата вещи.",
         ]],
         ["5. Передача и возврат", [

@@ -65,16 +65,22 @@ const fmtMonth = d => fmtMonthYear(d);
 const fmtRange = (a, b) => a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(b)}`;
 
 // ── Pricing ───────────────────────────────────────────────────────────────
-// Longer rentals get cheaper per day: 10% off from 3 days, 20% off from 7 days.
-const discountRate = days => days >= 7 ? 0.2 : days >= 3 ? 0.1 : 0;
+// Owners set three prices per day: normal (1–6 days), weekly (7+ days) and monthly (28+ days, if they allow it).
+// LEND suggests weekly = 75% and monthly = 50% of the daily price. The server uses the same rules.
+const WEEK_FACTOR = 0.75, MONTH_FACTOR = 0.5;
 const DELIVERY_FEE = 10;
+const weekRate = item => Math.min(item.price, item.priceWeek || item.price);
+const monthRate = item => item.monthly ? Math.min(weekRate(item), item.priceMonth || weekRate(item)) : null;
+const rateFor = (item, days) => days >= 28 && item.monthly ? monthRate(item) : days >= 7 ? weekRate(item) : item.price;
+const maxDays = item => item.monthly ? 90 : 27;
 function quote(item, days, delivery = false) {
-  const base = item.price * days;
-  const discount = Math.round(base * discountRate(days));
-  const fee = Math.round((base - discount) * 0.1);
+  const base = item.price * days;              // at the normal daily price
+  const charged = rateFor(item, days) * days;  // with the weekly or monthly price
+  const discount = base - charged;
+  const fee = Math.round(charged * 0.1);
   const insurance = item.insured ? 5 : 0;
   const deliveryFee = delivery ? DELIVERY_FEE : 0;
-  return { base, discount, fee, insurance, deliveryFee, total: base - discount + fee + insurance + deliveryFee };
+  return { base, discount, fee, insurance, deliveryFee, rate:rateFor(item, days), total: charged + fee + insurance + deliveryFee };
 }
 
 // Baku metro stations used for pickup points.
@@ -110,6 +116,12 @@ const LISTINGS = [
   { id:27, cat:"outdoor",  title:"Mangal + Skewer Set",           photo:mangal,    owner:"Elşən M.",   ownerRating:4.9, ownerJoined:"2023", city:"Baku",     metro:"8 Noyabr",          price:8,   deposit:50,  retail:250,   rating:4.9, reviews:42, color:"#2A1A0A", emoji:"🔥", desc:"Steel mangal with 20 skewers, a fan and a grill grate. Ready for Novruz or a weekend at the dacha.", rules:["Clean before returning","Use outdoors only"], insured:false, verified:true, availability:"Available now",     bookedDates:[] },
 ];
 
+LISTINGS.forEach(l => {
+  l.priceWeek = Math.round(l.price * WEEK_FACTOR);
+  l.priceMonth = Math.round(l.price * MONTH_FACTOR);
+  l.monthly = ![11, 12, 25, 26].includes(l.id);
+});
+
 // Ready kits: several items from different owners, rented together for 15% less.
 const KIT_DISCOUNT = 0.15;
 const KITS = [
@@ -137,7 +149,7 @@ const REVIEW_TEXTS = [
 const REVIEWERS = ["Sara M.","Ali K.","Lena B.","Musa T.","Aysel N.","Kənan B.","Nərmin S."];
 const hash = s => [...s].reduce((a,c)=>a + c.charCodeAt(0), 0);
 
-const EMPTY_LIST_FORM = { title:"", cat:"cameras", price:"", deposit:"", retail:"", desc:"", city:"Baku", metro:"28 May", rules:"", photo:null, video:null };
+const EMPTY_LIST_FORM = { title:"", cat:"cameras", price:"", priceWeek:"", priceMonth:"", monthly:false, deposit:"", retail:"", desc:"", city:"Baku", metro:"28 May", rules:"", photo:null, video:null };
 
 // Example requests for "Ask Baku".
 const SAMPLE_REQUESTS = [
@@ -402,6 +414,7 @@ export default function App() {
   const [metroFilter, setMetroFilter] = useState("all");
   const [sort, setSort]               = useState("popular"); // popular | price-asc | price-desc | rating
   const [insuredOnly, setInsuredOnly] = useState(false);
+  const [monthlyOnly, setMonthlyOnly] = useState(false);
   const [maxPrice, setMaxPrice]       = useState(0); // 0 = any
   const [pickupPhotos, setPickupPhotos] = useState([null, null, null]);
   const [booking, setBooking]         = useState(null);
@@ -455,7 +468,8 @@ export default function App() {
     id:api.toAppId(r.id), dbId:r.id, real:true, ownerId:r.owner_id, cat:r.cat, title:r.title, desc:r.description || "",
     photo:r.photo_url, video:r.video_url, owner:r.owner?.name || "LEND", ownerRating:5,
     ownerJoined:(r.owner?.created_at || r.created_at || "").slice(0,4), ownerAvatar:r.owner?.avatar_url || null, city:r.city, metro:r.metro,
-    price:r.price, deposit:r.deposit, retail:r.retail, rules:r.rules || [], rating:5, reviews:0,
+    price:r.price, priceWeek:r.price_week, priceMonth:r.price_month, monthly:!!r.monthly,
+    deposit:r.deposit, retail:r.retail, rules:r.rules || [], rating:5, reviews:0,
     color:"#1A1A2E", emoji:CATS.find(c=>c.id===r.cat)?.icon || "📦", insured:r.deposit > 0, verified:false,
     availability:"Available now", bookedDates:[], active:r.active,
   });
@@ -490,6 +504,7 @@ export default function App() {
       title:t(kit.title), desc:t(kit.desc), photo:items[0].photo, photos:items.map(l => l.photo),
       owner:t("{n} owners", { n:owners }), ownerRating:5, ownerJoined:"", city:"Baku", metro:items[0].metro,
       price:Math.round(sum("price") * (1 - KIT_DISCOUNT)), fullPrice:sum("price"),
+      priceWeek:Math.round(items.reduce((a, l) => a + weekRate(l), 0) * (1 - KIT_DISCOUNT)), monthly:false,
       deposit:sum("deposit"), retail:sum("retail"),
       rating:+(items.reduce((a, l) => a + l.rating, 0) / items.length).toFixed(1), reviews:sum("reviews"),
       rules:[t("Each item follows its owner's rules")], insured:items.every(l => l.insured), verified:true,
@@ -518,7 +533,7 @@ export default function App() {
     const mc = cat === "all" || cat === "kits" || l.cat === cat;
     const ms = !q || [l.title, l.city, l.cat, l.metro || "", l.desc].some(f => f.toLowerCase().includes(q));
     const mm = metroFilter === "all" || l.metro === metroFilter;
-    const mi = !insuredOnly || l.insured;
+    const mi = (!insuredOnly || l.insured) && (!monthlyOnly || l.monthly);
     const mp = !maxPrice || l.price <= maxPrice;
     return mc && ms && mm && mi && mp;
   }).sort((a, b) =>
@@ -614,6 +629,7 @@ export default function App() {
     if (!user.verified) { go("verify"); return; }
     if (!range.start) { showNotif(t("Pick your dates first"), "error"); return; }
     const end = range.end || range.start;
+    if (days > maxDays(selected)) { showNotif(t(selected.monthly ? "You can book up to 3 months." : "This owner rents for up to 27 days. Pick fewer days."), "error"); return; }
     if (LIVE && selected.real) {
       if (selected.ownerId === user.id) { showNotif("This is your own item", "error"); return; }
       setBusy(true);
@@ -627,7 +643,7 @@ export default function App() {
         setPickupPhotos([null, null, null]); setPickupVideo(null); setBookingDone(true);
         refreshPoints(); go("booked"); showNotif("Booking confirmed! 🎉");
       } catch (e) {
-        showNotif(e.message === "DATES_TAKEN" ? "Those dates were just booked. Pick other dates." : e.message, "error");
+        showNotif(e.message === "DATES_TAKEN" ? "Those dates were just booked. Pick other dates." : e.message === "TOO_LONG" ? "This owner rents for up to 27 days. Pick fewer days." : e.message, "error");
       } finally { setBusy(false); }
       return;
     }
@@ -716,6 +732,9 @@ export default function App() {
         const row = await api.createListing({
           title:listForm.title.trim(), description:listForm.desc, cat:listForm.cat, city:listForm.city,
           metro:listForm.city === "Baku" ? listForm.metro : null, price:parseInt(listForm.price) || 20,
+          price_week:parseInt(listForm.priceWeek) || Math.max(1, Math.round((parseInt(listForm.price) || 20) * WEEK_FACTOR)),
+          price_month:listForm.monthly ? (parseInt(listForm.priceMonth) || Math.max(1, Math.round((parseInt(listForm.price) || 20) * MONTH_FACTOR))) : null,
+          monthly:!!listForm.monthly,
           deposit:parseInt(listForm.deposit) || 0, retail:parseInt(listForm.retail) || null,
           rules:listForm.rules ? listForm.rules.split("\n").map(x=>x.trim()).filter(Boolean) : [], photo_url, video_url,
         });
@@ -732,6 +751,9 @@ export default function App() {
       ownerRating: 5.0, ownerJoined:"2025",
       city: listForm.city,
       price: parseInt(listForm.price) || 20,
+      priceWeek: parseInt(listForm.priceWeek) || Math.max(1, Math.round((parseInt(listForm.price) || 20) * WEEK_FACTOR)),
+      priceMonth: parseInt(listForm.priceMonth) || Math.max(1, Math.round((parseInt(listForm.price) || 20) * MONTH_FACTOR)),
+      monthly: !!listForm.monthly,
       deposit: parseInt(listForm.deposit) || 50,
       rating: 5.0, reviews: 0,
       color: "#1A1A2E",
@@ -811,7 +833,7 @@ export default function App() {
     if (!LIVE || !item.real) { showNotif("Editing works on the real website for your own items.", "error"); return; }
     const raw = dbItems.find(x => x.id === item.id) || item;
     setEditing(raw);
-    setEditForm({ title:raw.title, desc:raw.desc, price:String(raw.price), deposit:String(raw.deposit || 0), metro:raw.metro || "28 May", photo:null, blocked:[], origBlocked:[], booked:[] });
+    setEditForm({ title:raw.title, desc:raw.desc, price:String(raw.price), priceWeek:raw.priceWeek ? String(raw.priceWeek) : "", priceMonth:raw.priceMonth ? String(raw.priceMonth) : "", monthly:!!raw.monthly, deposit:String(raw.deposit || 0), metro:raw.metro || "28 May", photo:null, blocked:[], origBlocked:[], booked:[] });
     try {
       const [blocks, all] = await Promise.all([api.fetchBlocks(raw.dbId), api.bookedDates(raw.dbId)]);
       setEditForm(f => f && ({ ...f, blocked:blocks, origBlocked:blocks, booked:all.filter(d => !blocks.includes(d)) }));
@@ -822,7 +844,10 @@ export default function App() {
     if (!f.title.trim()) { showNotif("Give your item a name first", "error"); return; }
     setBusy(true);
     try {
-      const fields = { title:f.title.trim(), description:f.desc, price:parseInt(f.price) || it.price, deposit:parseInt(f.deposit) || 0, metro: it.city === "Baku" ? f.metro : it.metro };
+      const daily = parseInt(f.price) || it.price;
+      const fields = { title:f.title.trim(), description:f.desc, price:daily, deposit:parseInt(f.deposit) || 0, metro: it.city === "Baku" ? f.metro : it.metro,
+        price_week: parseInt(f.priceWeek) || Math.max(1, Math.round(daily * WEEK_FACTOR)),
+        price_month: f.monthly ? (parseInt(f.priceMonth) || Math.max(1, Math.round(daily * MONTH_FACTOR))) : null, monthly: !!f.monthly };
       if (f.photo) fields.photo_url = await api.uploadMedia(user.id, f.photo);
       const row = await api.updateListing(it.dbId, fields);
       await api.saveBlocks(it.dbId, f.blocked.filter(d => !f.origBlocked.includes(d)), f.origBlocked.filter(d => !f.blocked.includes(d)));
@@ -850,6 +875,33 @@ export default function App() {
     } catch (e) { showNotif(/Wrong code/.test(e.message) ? "That code is not right. Check the renter's screen." : e.message, "error"); }
   };
 
+  // Weekly and monthly price inputs, used when listing and when editing.
+  const renderTierInputs = (f, setF) => {
+    const daily = parseInt(f.price) || 0;
+    const sugW = Math.max(1, Math.round(daily * WEEK_FACTOR)), sugM = Math.max(1, Math.round(daily * MONTH_FACTOR));
+    const w = parseInt(f.priceWeek) || sugW, m = parseInt(f.priceMonth) || sugM;
+    return (
+      <div className="tier-box">
+        <div style={{ fontSize:"13px", fontWeight:700, color:"var(--ink)" }}>📆 {t("Longer rentals")}</div>
+        <div style={{ fontSize:"12px", color:"var(--muted)", marginBottom:"10px" }}>{t("Set a lower price per day for longer rentals. We filled in a suggestion; you can change it.")}</div>
+        <label className="tier-row">
+          <span>{t("7+ days, per day")}<small>{t("Suggested ₼{n}", { n:sugW })}</small></span>
+          <span className="tier-input">₼<input type="number" min="1" inputMode="numeric" value={f.priceWeek} placeholder={String(sugW)} onChange={e=>setF(x=>({ ...x, priceWeek:e.target.value }))} aria-label={t("7+ days, per day")} /></span>
+        </label>
+        <label className="tier-row" style={{ cursor:"pointer" }}>
+          <span>{t("Allow monthly rentals")}<small>{t("Up to 3 months")}</small></span>
+          <input type="checkbox" checked={!!f.monthly} onChange={e=>setF(x=>({ ...x, monthly:e.target.checked }))} style={{ width:"20px", height:"20px", accentColor:"#16A34A" }} />
+        </label>
+        {f.monthly && (
+          <label className="tier-row">
+            <span>{t("28+ days, per day")}<small>{t("= ₼{n} per month", { n:Math.min(m, w) * 30 })}</small></span>
+            <span className="tier-input">₼<input type="number" min="1" inputMode="numeric" value={f.priceMonth} placeholder={String(sugM)} onChange={e=>setF(x=>({ ...x, priceMonth:e.target.value }))} aria-label={t("28+ days, per day")} /></span>
+          </label>
+        )}
+      </div>
+    );
+  };
+
   // ── LISTING CARD ──────────────────────────────────────────────────────────
   const renderCard = (item, i) => (
     <div key={item.id} className="card card-hover" onClick={()=>openListing(item)} style={{ animation:`fadeUp 0.45s ease ${Math.min(i,8)*0.04}s both`, overflow:"hidden" }}>
@@ -862,6 +914,7 @@ export default function App() {
           {item.example && <span className="pill-light" style={{ color:"var(--muted)" }}>{t("Example")}</span>}
           {item.real && item.reviews === 0 && <span className="pill-light">✨ {t("New")}</span>}
           {item.video && <span className="pill-kit">▶ {t("Video")}</span>}
+          {item.monthly && !item.isKit && <span className="pill-kit" style={{ background:"rgba(37,99,235,0.92)" }}>📆 {t("Monthly")}</span>}
           {item.isKit && inSeason(item) && <span className="pill-kit" style={{ background:"#16A34A" }}>🗓 {t("In season")}</span>}
           {item.isKit ? <span className="pill-kit">🎁 {t("Ready kit")} · −{KIT_DISCOUNT*100}%</span>
             : item.verified && <span className="pill-light">{t("✓ Verified")}</span>}
@@ -884,7 +937,7 @@ export default function App() {
             {item.isKit && <span style={{ fontSize:"13px", color:"var(--muted2)", textDecoration:"line-through", marginRight:"4px" }}>₼{item.fullPrice}</span>}
             <span style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"22px", fontWeight:700, color:"var(--ink)" }}>₼{item.price}</span>
             <span style={{ fontSize:"12px", color:"var(--muted2)" }}>{t("/day")}</span>
-            <div style={{ fontSize:"11px", color:"#16A34A", fontWeight:600 }}>{t("₼{n} for a week", { n:Math.round(item.price*7*0.8) })}</div>
+            <div style={{ fontSize:"11px", color:"#16A34A", fontWeight:600 }}>{item.monthly ? t("₼{n}/month", { n:monthRate(item) * 30 }) : t("₼{n} for a week", { n:weekRate(item) * 7 })}</div>
           </div>
           <div style={{ display:"flex", alignItems:"center", gap:"4px", fontSize:"12px", color:"var(--ink2)", fontWeight:600 }}>
             <span style={{ color:"#F59E0B" }}>★</span>{item.rating.toFixed(1)}
@@ -1069,6 +1122,14 @@ export default function App() {
     .collage{display:grid;grid-template-columns:2fr 1fr;grid-template-rows:1fr 1fr;gap:2px;}
     .ph .collage img{position:static;width:100%;height:100%;object-fit:cover;min-height:0;}
     .collage img:first-child{grid-row:1 / 3;}
+    .tiers{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--muted);margin:-2px 0 10px;}
+    .tiers strong{color:var(--ink);}
+    .tier-box{border:1.5px solid var(--line2);border-radius:14px;padding:14px;display:grid;gap:8px;background:var(--card);}
+    .tier-row{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:14px;color:var(--ink);}
+    .tier-row small{display:block;font-size:11px;color:var(--muted);}
+    .tier-input{display:flex;align-items:center;gap:4px;border:1.5px solid var(--line2);border-radius:10px;padding:6px 10px;background:var(--soft);font-weight:700;color:var(--muted);}
+    .tier-input input{width:70px;border:none;outline:none;background:transparent;font-size:16px;font-weight:700;color:var(--ink);font-family:inherit;}
+    .tip{font-size:12px;color:var(--y800);background:var(--y100);border-radius:10px;padding:8px 10px;margin-bottom:8px;}
     .pill-kit{background:var(--inverse);border-radius:100px;padding:3px 10px;font-size:10px;font-weight:700;color:#fff;}
     .metro-m{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:#E4002B;color:#fff;font-size:9px;font-weight:700;flex-shrink:0;}
 
@@ -1121,7 +1182,7 @@ export default function App() {
     { key:"q-free",     ask:"Is it free on my dates?",            reply:"Yes, those dates are free. Book them and I'll confirm right away." },
     { key:"q-deliver",  ask:"Can you deliver?",                   reply:"Yes, I can bring it to you for ₼{fee} anywhere in Baku." },
     { key:"q-tonight",  ask:"Can I pick it up tonight?",          reply:"Sure, after 19:00 near {metro} metro works for me." },
-    { key:"q-discount", ask:"Any discount for a week?",           reply:"A week already gets 20% off automatically 🙂" },
+    { key:"q-discount", ask:"Any discount for a week?",           reply:"Yes! From 7 days my weekly price applies automatically 🙂" },
   ];
   const sendChat = (item, msg) => {
     const id = item.id;
@@ -1255,6 +1316,7 @@ export default function App() {
               <label style={{ fontSize:"13px", fontWeight:600, color:"var(--ink2)" }}>{t("Deposit")} (₼)
                 <input className="inp" type="number" min="0" style={{ marginTop:"6px" }} value={editForm.deposit} onChange={e=>setEditForm(f=>({ ...f, deposit:e.target.value }))} /></label>
             </div>
+            {renderTierInputs(editForm, setEditForm)}
             {editing.city === "Baku" && <label style={{ fontSize:"13px", fontWeight:600, color:"var(--ink2)" }}>{t("Metro station")}
               <select className="inp" style={{ marginTop:"6px" }} value={editForm.metro} onChange={e=>setEditForm(f=>({ ...f, metro:e.target.value }))}>{METRO.map(m=><option key={m} value={m}>{t(m)}</option>)}</select></label>}
             <div>
@@ -1536,7 +1598,7 @@ export default function App() {
       {/* Stats */}
       <div style={{ background:"var(--inverse)", padding:"40px 32px" }}>
         <div style={{ maxWidth:"900px", margin:"0 auto", display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))", gap:"32px" }}>
-          {[["₼0",t("to list your item")],["10%",t("platform fee only")],["90%",t("goes to the owner")],["M",t("pickup near your metro")],["7+",t("days = 20% off")]].map(([n,l])=>(
+          {[["₼0",t("to list your item")],["10%",t("platform fee only")],["90%",t("goes to the owner")],["M",t("pickup near your metro")],["📆",t("weekly & monthly prices")]].map(([n,l])=>(
             <div key={l} style={{ textAlign:"center" }}>
               <div style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"36px", fontWeight:700, color:"#fff", marginBottom:"4px", minHeight:"1.2em", display:"flex", alignItems:"center", justifyContent:"center" }}>{n==="M" ? <span className="metro-m" style={{ width:"40px", height:"40px", fontSize:"20px", fontFamily:"'DM Sans','Inter',sans-serif" }}>M</span> : n}</div>
               <div style={{ fontSize:"13px", color:"rgba(255,255,255,0.4)", fontWeight:300 }}>{l}</div>
@@ -1671,7 +1733,7 @@ export default function App() {
         <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(240px,1fr))", gap:"16px" }}>
           {[
             { k:"₼", title:t("Rent vs buy"), desc:t("Every item shows what it costs new, so you see exactly how much you save by renting.") },
-            { k:"%", title:t("Longer = cheaper"), desc:t("10% off from 3 days, 20% off from a week. Applied automatically at checkout.") },
+            { k:"%", title:t("Longer = cheaper"), desc:t("Owners set cheaper weekly and monthly prices. The best price is applied automatically.") },
             { k:"📸", title:t("Pickup photo check"), desc:t("Both sides snap the item's condition at handover. Disputes get settled with photos, not arguments.") },
             { k:"🗓", title:t("Live calendar"), desc:t("See booked days before you ask. Pick your dates and the price updates instantly.") },
           ].map((f,i)=>(
@@ -1798,6 +1860,7 @@ export default function App() {
             {[10,25,50,100].map(p=><option key={p} value={p}>{t("Up to ₼{p}/day", { p })}</option>)}
           </select>
           <button className={`chip ${insuredOnly?"on":""}`} onClick={()=>setInsuredOnly(v=>!v)} aria-pressed={insuredOnly}>{t("🛡 Protected only")}</button>
+          <button className={`chip ${monthlyOnly?"on":""}`} onClick={()=>setMonthlyOnly(v=>!v)} aria-pressed={monthlyOnly}>📆 {t("Monthly rentals")}</button>
           <div style={{ flex:1 }} />
           <label className="sr-only" htmlFor="f-sort">{t("Sort by")}</label>
           <select id="f-sort" className="sel" value={sort} onChange={e=>setSort(e.target.value)}>
@@ -1815,8 +1878,8 @@ export default function App() {
             {metroFilter!=="all" && <> · <strong style={{ color:"var(--ink)" }}>{t("{m} metro", { m:t(metroFilter) })}</strong></>}
             <span style={{ color:"var(--muted2)" }}> · {t("example listings")}</span>
           </div>
-          {(metroFilter!=="all"||insuredOnly||maxPrice||cat!=="all"||search) && (
-            <button className="btn btn-ghost" style={{ padding:"6px 10px", fontSize:"12px" }} onClick={()=>{ setMetroFilter("all"); setInsuredOnly(false); setMaxPrice(0); setCat("all"); setSearch(""); }}>{t("Clear filters")}</button>
+          {(metroFilter!=="all"||insuredOnly||monthlyOnly||maxPrice||cat!=="all"||search) && (
+            <button className="btn btn-ghost" style={{ padding:"6px 10px", fontSize:"12px" }} onClick={()=>{ setMetroFilter("all"); setInsuredOnly(false); setMonthlyOnly(false); setMaxPrice(0); setCat("all"); setSearch(""); }}>{t("Clear filters")}</button>
           )}
         </div>
 
@@ -1976,6 +2039,12 @@ export default function App() {
                 <span style={{ fontSize:"14px", color:"var(--muted2)" }}>{t("/ day")}</span>
                 {item.isKit && <span style={{ fontSize:"13px", color:"var(--muted2)", textDecoration:"line-through", marginLeft:"6px" }}>₼{item.fullPrice}</span>}
               </div>
+              {(weekRate(item) < item.price || item.monthly) && (
+                <div className="tiers">
+                  {weekRate(item) < item.price && <span><strong>₼{weekRate(item)}</strong>{t("/day")} · {t("from 7 days")}</span>}
+                  {item.monthly && <span><strong>₼{monthRate(item) * 30}</strong>/{t("month")} · {t("up to 3 months")}</span>}
+                </div>
+              )}
               <div style={{ display:"flex", alignItems:"center", gap:"4px", marginBottom:"18px" }}>
                 <Stars r={item.rating} />
                 <span style={{ fontSize:"13px", color:"var(--muted)" }}>{item.rating} · {item.reviews} {t("reviews")}</span>
@@ -2022,7 +2091,7 @@ export default function App() {
               <div style={{ background:"var(--soft)", borderRadius:"12px", padding:"16px", marginBottom:"16px", fontVariantNumeric:"tabular-nums" }}>
                 {[
                   [`₼${item.price} × ${daysLabel(days)}`, `₼${qt.base}`],
-                  ...(qt.discount ? [[t(days>=7 ? "Weekly discount ({p}%)" : "3+ day discount ({p}%)", { p:discountRate(days)*100 }), `−₼${qt.discount}`, true]] : []),
+                  ...(qt.discount ? [[t(days>=28 && item.monthly ? "Monthly price (₼{r}/day)" : "Weekly price (₼{r}/day)", { r:qt.rate }), `−₼${qt.discount}`, true]] : []),
                   [t("Service fee (10%)"), `₼${qt.fee}`],
                   ...(qt.insurance ? [[t("Protection fee"), `₼${qt.insurance}`]] : []),
                   ...(delivery ? [[t("Delivery"), `₼${qt.deliveryFee}`]] : []),
@@ -2037,7 +2106,7 @@ export default function App() {
                   <span>₼{qt.total}</span>
                 </div>
                 {item.deposit > 0 && <div style={{ fontSize:"11px", color:"var(--muted2)", marginTop:"4px", textAlign:"right" }}>{t("+ ₼{n} deposit, held and returned after a safe return", { n:item.deposit })}</div>}
-                {!qt.discount && <div style={{ fontSize:"11px", color:"#16A34A", marginTop:"6px" }}>{t("Book 3+ days for 10% off, or a week for 20% off.")}</div>}
+                {!qt.discount && weekRate(item) < item.price && <div style={{ fontSize:"11px", color:"#16A34A", marginTop:"6px" }}>{t("Book 7+ days for ₼{w}/day.", { w:weekRate(item) })}{item.monthly ? " " + t("Monthly: ₼{m}/month.", { m:monthRate(item) * 30 }) : ""}</div>}
               </div>
 
               <button className="btn btn-green btn-lg btn-full" onClick={handleBook} style={{ marginBottom:"10px" }}>
@@ -2767,8 +2836,10 @@ export default function App() {
                       <input className="inp" style={{ paddingLeft:"34px", fontSize:"20px", fontFamily:"'Fraunces','Lora',serif" }} placeholder="0" type="number" value={listForm.price} onChange={e=>setListForm(f=>({...f,price:e.target.value}))} />
                     </div>
                   </div>
+                  {parseInt(listForm.price) > 0 && renderTierInputs(listForm, setListForm)}
                   <div>
                     <label style={{ fontSize:"13px", fontWeight:600, color:"var(--ink2)", display:"block", marginBottom:"8px" }}>{t("Security deposit (₼) — optional")}</label>
+                    {listForm.monthly && <div className="tip">💡 {t("For monthly rentals we recommend a deposit. It's your choice.")}</div>}
                     <div style={{ position:"relative" }}>
                       <div style={{ position:"absolute", left:"16px", top:"50%", transform:"translateY(-50%)", fontFamily:"'Fraunces','Lora',serif", fontSize:"20px", color:"var(--muted)", pointerEvents:"none" }}>₼</div>
                       <input className="inp" style={{ paddingLeft:"34px", fontSize:"20px", fontFamily:"'Fraunces','Lora',serif" }} placeholder="0" type="number" value={listForm.deposit} onChange={e=>setListForm(f=>({...f,deposit:e.target.value}))} />
@@ -2781,8 +2852,8 @@ export default function App() {
                       <div style={{ fontSize:"13px", color:"var(--g800)", fontWeight:600, marginBottom:"8px" }}>{t("💰 Your earnings breakdown")}</div>
                       {[
                         [t("Per rental (1 day)"), `₼${Math.round(parseInt(listForm.price)*0.9)}`],
-                        [t("Per week"), `₼${Math.round(parseInt(listForm.price)*0.9*7)}`],
-                        [t("Per month (fully booked)"), `₼${Math.round(parseInt(listForm.price)*0.9*30)}`],
+                        [t("Per week"), `₼${Math.round((parseInt(listForm.priceWeek) || Math.round(parseInt(listForm.price)*WEEK_FACTOR))*0.9*7)}`],
+                        ...(listForm.monthly ? [[t("Per monthly rental"), `₼${Math.round((parseInt(listForm.priceMonth) || Math.round(parseInt(listForm.price)*MONTH_FACTOR))*0.9*30)}`]] : []),
                       ].map(([l,v])=>(
                         <div key={l} style={{ display:"flex", justifyContent:"space-between", fontSize:"13px", color:"var(--g800)", marginBottom:"4px" }}>
                           <span>{l}</span><strong>{v}</strong>
@@ -2807,6 +2878,8 @@ export default function App() {
                     [t("Category"), t(CATS.find(c=>c.id===listForm.cat)?.label || "")],
                     [t("Pickup"), listForm.city === "Baku" ? t("{m} metro, Baku", { m:t(listForm.metro) }) : t(listForm.city)],
                     [t("Daily price"), listForm.price ? `₼${listForm.price}` : "—"],
+                    [t("Weekly price"), `₼${parseInt(listForm.priceWeek) || Math.round((parseInt(listForm.price) || 0)*WEEK_FACTOR)}${t("/day")}`],
+                    [t("Monthly rentals"), listForm.monthly ? `₼${(parseInt(listForm.priceMonth) || Math.round((parseInt(listForm.price) || 0)*MONTH_FACTOR))*30}/${t("month")}` : t("Off")],
                     [t("Deposit"), listForm.deposit ? `₼${listForm.deposit}` : t("None")],
                   ].map(([l,v])=>(
                     <div key={l} style={{ display:"flex", justifyContent:"space-between", fontSize:"14px", padding:"8px 0", borderBottom:"1px solid var(--line)" }}>
