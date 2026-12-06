@@ -34,6 +34,16 @@ export async function signIn(email: string, password: string) {
 }
 export const signOut = () => sb().auth.signOut();
 
+// Password reset: email a link that brings the person back to LEND to choose a new password.
+export async function sendPasswordReset(email: string) {
+  const { error } = await sb().auth.resetPasswordForEmail(email, { redirectTo: location.origin + "/" });
+  fail(error);
+}
+export async function setNewPassword(password: string) {
+  const { error } = await sb().auth.updateUser({ password });
+  fail(error);
+}
+
 // Opens Google's sign-in page, then comes back to the same LEND address.
 export async function signInWithGoogle() {
   const { error } = await sb().auth.signInWithOAuth({
@@ -44,18 +54,24 @@ export async function signInWithGoogle() {
 }
 
 export async function getProfile(id: string) {
-  const { data, error } = await sb().from("profiles").select("id, name, points, created_at").eq("id", id).single();
+  const { data, error } = await sb().from("profiles").select("id, name, points, created_at, avatar_url, is_admin").eq("id", id).single();
   fail(error);
   return data;
 }
 
 // ── Listings ─────────────────────────────────────────────────────────────────
-const LISTING_COLS = "id, owner_id, title, description, cat, city, metro, price, deposit, retail, rules, photo_url, video_url, active, created_at, owner:profiles!listings_owner_id_fkey(name, created_at)";
+const LISTING_COLS = "id, owner_id, title, description, cat, city, metro, price, deposit, retail, rules, photo_url, video_url, active, created_at, owner:profiles!listings_owner_id_fkey(name, created_at, avatar_url)";
 
 export async function fetchListings() {
   const { data, error } = await sb().from("listings").select(LISTING_COLS).eq("active", true).order("created_at", { ascending: false }).limit(200);
   fail(error);
   return data || [];
+}
+
+export async function fetchListing(dbId: number) {
+  const { data, error } = await sb().from("listings").select(LISTING_COLS).eq("id", dbId).eq("active", true).maybeSingle();
+  fail(error);
+  return data;
 }
 
 export async function bookedDates(dbId: number) {
@@ -84,6 +100,23 @@ export async function createListing(row: Record<string, unknown>) {
   const { data, error } = await sb().from("listings").insert(row).select(LISTING_COLS).single();
   fail(error);
   return data;
+}
+
+export async function updateListing(dbId: number, fields: Record<string, unknown>) {
+  const { data, error } = await sb().from("listings").update(fields).eq("id", dbId).select(LISTING_COLS).single();
+  fail(error);
+  return data;
+}
+
+// Days the owner marked as unavailable.
+export async function fetchBlocks(dbId: number) {
+  const { data, error } = await sb().from("listing_blocks").select("day").eq("listing_id", dbId);
+  fail(error);
+  return (data || []).map(r => r.day as string);
+}
+export async function saveBlocks(dbId: number, add: string[], remove: string[]) {
+  if (add.length) { const { error } = await sb().from("listing_blocks").insert(add.map(day => ({ listing_id: dbId, day }))); fail(error); }
+  if (remove.length) { const { error } = await sb().from("listing_blocks").delete().eq("listing_id", dbId).in("day", remove); fail(error); }
 }
 
 export async function setListingActive(dbId: number, active: boolean) {
@@ -200,4 +233,52 @@ export async function postRequest(row: { what: string; when_key: string; metro: 
 export async function offerHelp(requestId: number) {
   const { error } = await sb().from("offers").insert({ request_id: requestId });
   if (error && (error as any).code !== "23505") fail(error);
+}
+
+// ── Support chat with the LEND team ──────────────────────────────────────────
+export async function fetchSupport(userId: string) {
+  const { data, error } = await sb().from("support_messages").select("id, user_id, from_team, body, created_at").eq("user_id", userId).order("created_at");
+  fail(error);
+  return data || [];
+}
+export async function sendSupport(userId: string, body: string, fromTeam = false) {
+  const { error } = await sb().from("support_messages").insert({ user_id: userId, body, from_team: fromTeam });
+  fail(error);
+}
+// For the team: newest message of every support conversation.
+export async function supportInbox() {
+  const { data, error } = await sb().from("support_messages")
+    .select("user_id, from_team, body, created_at, person:profiles!support_messages_user_id_fkey(name, avatar_url)")
+    .order("created_at", { ascending: false }).limit(500);
+  fail(error);
+  const seen = new Set<string>(); const out: any[] = [];
+  for (const m of data || []) if (!seen.has(m.user_id)) { seen.add(m.user_id); out.push(m); }
+  return out;
+}
+
+// ── Reports ──────────────────────────────────────────────────────────────────
+export async function reportListing(dbListingId: number, reason: string) {
+  const { error } = await sb().from("reports").insert({ listing_id: dbListingId, reason });
+  if (error && (error as any).code !== "23505") fail(error);
+}
+export async function fetchReports() {
+  const { data, error } = await sb().from("reports")
+    .select("id, reason, resolved, created_at, listing_id, listing:listings(id, title, active, photo_url, owner:profiles!listings_owner_id_fkey(name)), reporter:profiles!reports_reporter_id_fkey(name)")
+    .order("created_at", { ascending: false }).limit(100);
+  fail(error);
+  return data || [];
+}
+export async function resolveReport(id: number) {
+  const { error } = await sb().from("reports").update({ resolved: true }).eq("id", id);
+  fail(error);
+}
+
+// ── Notifications: things that happened since the person last looked ───────
+export async function activitySince(userId: string, since: string) {
+  const [msgs, bookings, support] = await Promise.all([
+    sb().from("messages").select("id, listing_id, renter_id, sender_id, body, created_at").neq("sender_id", userId).gt("created_at", since).order("created_at", { ascending: false }).limit(30),
+    sb().from("bookings").select("id, listing_id, start_date, end_date, created_at, listing:listings!inner(title, owner_id), renter:profiles!bookings_renter_id_fkey(name)").eq("listing.owner_id", userId).gt("created_at", since).order("created_at", { ascending: false }).limit(30),
+    sb().from("support_messages").select("id, body, created_at").eq("user_id", userId).eq("from_team", true).gt("created_at", since).limit(10),
+  ]);
+  return { messages: msgs.data || [], bookings: bookings.data || [], support: support.data || [] };
 }

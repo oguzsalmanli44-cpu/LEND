@@ -22,6 +22,10 @@ The whole app lives in `src/App.tsx` and runs on sample data (no backend yet).
 - Split the cost with friends, pickup photo/video check
 - Discover: full-screen swipe feed
 - Installable on phones (web app manifest + service worker in `public/`)
+- Help center (FAQ) and support chat with the LEND team; admin page for support and reports
+- Forgot password, edit listings, block unavailable days, report listings
+- Notification bell, shareable item links (`#item-<id>`), recently viewed
+- Privacy Policy and Terms of Use (`#privacy`, `#terms`)
 
 ## Backend (Supabase)
 
@@ -29,7 +33,7 @@ On the website (`*.vercel.app`, `localhost`) LEND uses a real Supabase backend:
 accounts (email + password), listings with photo/video upload, bookings with
 server-side prices and no double booking, pickup/return codes the owner enters,
 live chat, Ask Baku requests and points. The database schema and security rules
-are in `supabase/schema.sql`; connection details in `src/supabase-config.ts`
+are in `supabase/migrations/`; connection details in `src/supabase-config.ts`
 (the publishable key is public by design). Inside Claude's preview the app runs
 in demo mode with the example items.
 

@@ -50,6 +50,7 @@ import qrcode from "qrcode-generator";
 import * as api from "./backend";
 import { LIVE } from "./backend";
 import { LEGAL, LEGAL_UPDATED, CONTACT_EMAIL } from "./legal";
+import { FAQ } from "./help";
 import { t, setLang as useLanguage, LANGS, daysLabel, fmtDay, fmtMonthYear } from "./i18n";
 
 // ── Dates ─────────────────────────────────────────────────────────────────
@@ -168,8 +169,47 @@ function Stars({ r }) {
 function Badge({ label, color="var(--g100)", text="#16A34A" }) {
   return <span style={{ background:color, color:text, borderRadius:"100px", padding:"3px 10px", fontSize:"11px", fontWeight:600 }}>{label}</span>;
 }
-function Avatar({ name, size=36, bg="#6C63FF" }) {
-  return <div style={{ width:size, height:size, borderRadius:"50%", background:bg, display:"flex", alignItems:"center", justifyContent:"center", color:"#fff", fontWeight:700, fontSize:size*0.38, flexShrink:0 }}>{name[0]}</div>;
+function Avatar({ name, size=36, bg="#6C63FF", src=null }) {
+  const [broken, setBroken] = useState(false);
+  if (src && !broken) return <img src={src} alt="" width={size} height={size} referrerPolicy="no-referrer" onError={()=>setBroken(true)} style={{ width:size, height:size, borderRadius:"50%", objectFit:"cover", flexShrink:0, background:bg }} />;
+  return <div style={{ width:size, height:size, borderRadius:"50%", background:bg, display:"flex", alignItems:"center", justifyContent:"center", color:"#fff", fontWeight:700, fontSize:size*0.38, flexShrink:0 }}>{(name || "?")[0]}</div>;
+}
+
+// Month calendar where the owner taps days to mark them unavailable.
+function BlockCalendar({ blocked, booked, onToggle }) {
+  const [offset, setOffset] = useState(0);
+  const first = today(); first.setDate(1); first.setMonth(first.getMonth() + offset);
+  const year = first.getFullYear(), month = first.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const lead = (first.getDay() + 6) % 7;
+  const todayIso = iso(today());
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push(<div key={"b"+i} />);
+  for (let n = 1; n <= daysInMonth; n++) {
+    const d = `${year}-${pad(month+1)}-${pad(n)}`;
+    const isBooked = booked.includes(d), isPast = d < todayIso, isBlocked = blocked.includes(d);
+    cells.push(
+      <button key={d} type="button" disabled={isBooked || isPast} onClick={()=>onToggle(d)}
+        className={`cal-day${isBlocked ? " blocked" : ""}${isBooked ? " booked" : ""}`} aria-pressed={isBlocked} aria-label={fmtDate(d)}>{n}</button>
+    );
+  }
+  return (
+    <div className="cal">
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:"10px" }}>
+        <button type="button" className="cal-nav" onClick={()=>setOffset(o=>Math.max(0,o-1))} disabled={offset===0} aria-label={t("Previous month")}>‹</button>
+        <div style={{ fontWeight:600, fontSize:"14px" }}>{fmtMonth(first)}</div>
+        <button type="button" className="cal-nav" onClick={()=>setOffset(o=>Math.min(5,o+1))} aria-label={t("Next month")}>›</button>
+      </div>
+      <div className="cal-grid">
+        {[t("Mo"),t("Tu"),t("We"),t("Th"),t("Fr"),t("Sa"),t("Su")].map(w=><div key={w} className="cal-w">{w}</div>)}
+        {cells}
+      </div>
+      <div style={{ display:"flex", gap:"14px", fontSize:"11px", color:"var(--muted)", marginTop:"10px", flexWrap:"wrap" }}>
+        <span><span className="cal-key" style={{ background:"#EF4444" }} /> {t("Not available")}</span>
+        <span><span className="cal-key" style={{ background:"var(--soft2)" }} /> {t("Booked")}</span>
+      </div>
+    </div>
+  );
 }
 
 // Baku Metro style "M" marker for pickup points.
@@ -309,11 +349,11 @@ export default function App() {
   // #privacy and #terms (or /privacy, /terms) open the legal pages directly.
   const legalFromUrl = () => {
     const h = location.hash.slice(1), p = location.pathname.replace(/^\/+|\/+$/g, "");
-    return ["privacy","terms"].includes(h) ? h : ["privacy","terms"].includes(p) ? p : null;
+    return ["privacy","terms","help"].includes(h) ? h : ["privacy","terms","help"].includes(p) ? p : null;
   };
   const [screen, setScreen]           = useState(() => legalFromUrl() || "home");
   useEffect(() => {
-    const h = () => { const l = legalFromUrl(); if (l) { setScreen(l); window.scrollTo(0, 0); } };
+    const h = () => { const l = legalFromUrl(); if (l) { setScreen(l); window.scrollTo(0, 0); } const it = itemFromHash(); if (it) setDeepLink(it); };
     window.addEventListener("hashchange", h);
     return () => window.removeEventListener("hashchange", h);
   }, []);
@@ -335,6 +375,25 @@ export default function App() {
   const [codeInputs, setCodeInputs]   = useState({});
   const [authError, setAuthError]     = useState("");
   const [busy, setBusy]               = useState(false);
+  const [newPwOpen, setNewPwOpen]     = useState(false);
+  const [newPw, setNewPw]             = useState("");
+  const [editing, setEditing]         = useState(null); // listing being edited
+  const [editForm, setEditForm]       = useState(null);
+  const [helpOpen, setHelpOpen]       = useState(null); // open FAQ index
+  const [supportMsgs, setSupportMsgs] = useState([]);
+  const [supportInput, setSupportInput] = useState("");
+  const [reporting, setReporting]     = useState(null); // listing being reported
+  const [reportReason, setReportReason] = useState("");
+  const [adminTab, setAdminTab]       = useState("support");
+  const [adminInbox, setAdminInbox]   = useState([]);
+  const [adminThread, setAdminThread] = useState(null); // { userId, name }
+  const [adminReports, setAdminReports] = useState([]);
+  const [bellOpen, setBellOpen]       = useState(false);
+  const [activity, setActivity]       = useState({ messages:[], bookings:[], support:[] });
+  const [recent, setRecent]           = useState(() => { try { return JSON.parse(localStorage.getItem("lend-recent") || "[]"); } catch { return []; } });
+  const [dbLoaded, setDbLoaded]       = useState(!LIVE);
+  const itemFromHash = () => { const m = (typeof location !== "undefined" ? location.hash : "").match(/^#item-(\d+)$/); return m ? Number(m[1]) : null; };
+  const [deepLink, setDeepLink]       = useState(itemFromHash);
   const [selected, setSelected]       = useState(null);
   const [ownerView, setOwnerView]     = useState(null); // owner name for the profile screen
   const [range, setRange]             = useState({ start:null, end:null }); // selected rental dates
@@ -395,7 +454,7 @@ export default function App() {
   const fromDb = r => ({
     id:api.toAppId(r.id), dbId:r.id, real:true, ownerId:r.owner_id, cat:r.cat, title:r.title, desc:r.description || "",
     photo:r.photo_url, video:r.video_url, owner:r.owner?.name || "LEND", ownerRating:5,
-    ownerJoined:(r.owner?.created_at || r.created_at || "").slice(0,4), city:r.city, metro:r.metro,
+    ownerJoined:(r.owner?.created_at || r.created_at || "").slice(0,4), ownerAvatar:r.owner?.avatar_url || null, city:r.city, metro:r.metro,
     price:r.price, deposit:r.deposit, retail:r.retail, rules:r.rules || [], rating:5, reviews:0,
     color:"#1A1A2E", emoji:CATS.find(c=>c.id===r.cat)?.icon || "📦", insured:r.deposit > 0, verified:false,
     availability:"Available now", bookedDates:[], active:r.active,
@@ -404,16 +463,17 @@ export default function App() {
     try {
       const p = await api.getProfile(au.id);
       let verified = false; try { verified = localStorage.getItem(`lend-verified-${au.id}`) === "1"; } catch {}
-      setUser({ id:au.id, email:au.email, name:p.name || au.email.split("@")[0], points:p.points, joined:p.created_at.slice(0,4), verified });
+      setUser({ id:au.id, email:au.email, name:p.name || au.email.split("@")[0], points:p.points, joined:p.created_at.slice(0,4), verified, avatar:p.avatar_url, isAdmin:p.is_admin });
     } catch {}
   };
   const refreshPoints = () => { if (LIVE && user?.id) api.getProfile(user.id).then(p=>setUser(u=>u ? { ...u, points:p.points } : u)).catch(()=>{}); };
   const loadRequests = () => api.fetchRequests().then(setLiveReqs).catch(()=>{});
   useEffect(() => {
     if (!LIVE) return;
-    api.fetchListings().then(rows => setDbItems(rows.map(fromDb))).catch(() => {});
+    api.fetchListings().then(rows => setDbItems(rows.map(fromDb))).catch(() => {}).finally(() => setDbLoaded(true));
     loadRequests();
-    const { data:sub } = api.sb().auth.onAuthStateChange((_e, session) => {
+    const { data:sub } = api.sb().auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") setNewPwOpen(true);
       setTimeout(() => { if (session?.user) loadUser(session.user); else setUser(null); }, 0);
     });
     return () => sub.subscription.unsubscribe();
@@ -472,6 +532,7 @@ export default function App() {
   const days = range.start ? dayDiff(range.start, range.end || range.start) + 1 : 1;
 
   const openListing = item => {
+    if (!item.isKit) setRecent(r => { const n = [item.id, ...r.filter(x => x !== item.id)].slice(0, 8); try { localStorage.setItem("lend-recent", JSON.stringify(n)); } catch {} return n; });
     if (LIVE && item.real) api.bookedDates(item.dbId).then(ds => setDbItems(xs => xs.map(x => x.id === item.id ? { ...x, bookedDates:ds } : x))).catch(()=>{});
     setSelected(item);
     setRange({ start:null, end:null });
@@ -481,10 +542,54 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
-  const go = s => {
-    setScreen(s); window.scrollTo(0, 0);
+  // Share an item: the link opens LEND straight on that item.
+  const shareItem = async item => {
+    const url = `${location.origin}${location.pathname}#item-${item.id}`;
     try {
-      if (s === "privacy" || s === "terms") { if (location.hash !== "#" + s) location.hash = s; }
+      if (navigator.share) { await navigator.share({ title:item.title, text:t("Rent “{x}” on LEND", { x:item.title }), url }); return; }
+    } catch (e) { if (e?.name === "AbortError") return; }
+    try { await navigator.clipboard.writeText(url); showNotif("Link copied. Paste it in WhatsApp 📋"); }
+    catch { showNotif(url, "error"); }
+  };
+  // Open the item from a shared link once the listings are loaded.
+  useEffect(() => {
+    if (!deepLink || !dbLoaded) return;
+    const it = [...dbItems, ...rawListings].find(l => l.id === deepLink);
+    setDeepLink(null);
+    try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+    if (it) { openListing(localize(it)); return; }
+    if (LIVE && api.isReal(deepLink)) {
+      api.fetchListing(api.toDbId(deepLink)).then(row => {
+        if (!row) { showNotif("This item is no longer available.", "error"); return; }
+        const item = fromDb(row);
+        setDbItems(xs => xs.some(x => x.id === item.id) ? xs : [item, ...xs]);
+        openListing(localize(item));
+      }).catch(() => showNotif("This item is no longer available.", "error"));
+    } else showNotif("This item is no longer available.", "error");
+  }, [dbLoaded, dbItems, deepLink]);
+
+  // Notification bell: new messages, new bookings of my items, replies from the team.
+  const seenKey = () => `lend-seen-${user?.id}`;
+  const lastSeen = () => { try { return localStorage.getItem(seenKey()) || new Date(Date.now() - 7*864e5).toISOString(); } catch { return new Date(Date.now() - 7*864e5).toISOString(); } };
+  const markSeen = () => { try { localStorage.setItem(seenKey(), new Date().toISOString()); } catch {} setActivity({ messages:[], bookings:[], support:[] }); };
+  useEffect(() => {
+    if (!LIVE || !user?.id) return;
+    const poll = () => api.activitySince(user.id, lastSeen()).then(setActivity).catch(()=>{});
+    poll(); const timer = setInterval(poll, 25000); return () => clearInterval(timer);
+  }, [user?.id]);
+  const unread = activity.messages.length + activity.bookings.length + activity.support.length;
+
+  // Esc closes the open window.
+  useEffect(() => {
+    const h = e => { if (e.key === "Escape") { setBellOpen(false); setChatWith(null); setEditing(null); setReporting(null); setShowAuth(false); } };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  const go = s => {
+    setScreen(s); window.scrollTo(0, 0); setBellOpen(false);
+    try {
+      if (s === "privacy" || s === "terms" || s === "help") { if (location.hash !== "#" + s) location.hash = s; }
       else if (legalFromUrl()) history.replaceState(null, "", "/" + location.search);
     } catch {}
   };
@@ -540,6 +645,7 @@ export default function App() {
   };
 
   useEffect(() => { if (showAuth) setAuthError(""); }, [showAuth]);
+  useEffect(() => { setBellOpen(false); }, [screen]);
 
   // When the owner scans the code, the booking's status changes on the server.
   useEffect(() => {
@@ -563,6 +669,12 @@ export default function App() {
       const { name, email, password } = authForm;
       setAuthError("");
       if (!/^\S+@\S+\.\S+$/.test(email)) { setAuthError(t("Enter a valid email address.")); return; }
+      if (authMode === "reset") {
+        setBusy(true);
+        try { await api.sendPasswordReset(email.trim()); setShowAuth(false); showNotif("Check your email for a link to choose a new password."); }
+        catch (e) { setAuthError(e.message); } finally { setBusy(false); }
+        return;
+      }
       if (password.length < 6) { setAuthError(t("The password needs at least 6 characters.")); return; }
       if (authMode === "signup" && !name.trim()) { setAuthError(t("Enter your name.")); return; }
       setBusy(true);
@@ -577,7 +689,7 @@ export default function App() {
       } finally { setBusy(false); }
       return;
     }
-    const u = { name: authForm.name || "Rashid", email: authForm.email || "rashid@email.com", verified: false, joined:"2025", avatar:"R", totalRentals:0, totalEarnings:0, points:0 };
+    const u = { name: authForm.name || "Rashid", email: authForm.email || "rashid@email.com", verified: false, joined:"2025", totalRentals:0, totalEarnings:0, points:0 };
     setUser(u);
     setShowAuth(false);
     setAuthStep(0);
@@ -666,6 +778,59 @@ export default function App() {
   const ownerRows = () => LIVE
     ? ownerRentals.map(r => ({ id:r.id, item:r.listing?.title || "", renter:r.renter?.name || t("Renter"), days:r.days, total:r.total, date:fmtRange(r.start_date, r.end_date), status:r.status === "closed" ? "completed" : r.status === "booked" ? "pending" : "active", avatar:(r.renter?.name || "R")[0] }))
     : OWNER_BOOKINGS();
+  // ── Support chat and admin data ──
+  const loadSupport = () => { if (LIVE && user?.id) api.fetchSupport(user.id).then(setSupportMsgs).catch(()=>{}); };
+  useEffect(() => {
+    if (screen !== "help" || !LIVE || !user?.id) return;
+    loadSupport(); const timer = setInterval(loadSupport, 5000); return () => clearInterval(timer);
+  }, [screen, user?.id]);
+  const sendSupportMsg = async () => {
+    const v = supportInput.trim(); if (!v) return;
+    if (!user) { setAuthMode("signup"); setShowAuth(true); return; }
+    setSupportInput("");
+    if (!LIVE) {
+      setSupportMsgs(ms => [...ms, { id:Date.now(), from_team:false, body:v }]);
+      setTimeout(() => setSupportMsgs(ms => [...ms, { id:Date.now()+1, from_team:true, body:t("Thanks! The LEND team usually answers within a day.") }]), 900);
+      return;
+    }
+    try { await api.sendSupport(user.id, v); loadSupport(); } catch (e) { showNotif(e.message, "error"); }
+  };
+  const loadAdmin = () => {
+    if (!LIVE || !user?.isAdmin) return;
+    api.supportInbox().then(setAdminInbox).catch(()=>{});
+    api.fetchReports().then(setAdminReports).catch(()=>{});
+    if (adminThread) api.fetchSupport(adminThread.userId).then(setSupportMsgs).catch(()=>{});
+  };
+  useEffect(() => {
+    if (screen !== "admin") return;
+    loadAdmin(); const timer = setInterval(loadAdmin, 6000); return () => clearInterval(timer);
+  }, [screen, user?.isAdmin, adminThread?.userId]);
+
+  // ── Edit a listing and its unavailable days ──
+  const openEdit = async item => {
+    if (!LIVE || !item.real) { showNotif("Editing works on the real website for your own items.", "error"); return; }
+    const raw = dbItems.find(x => x.id === item.id) || item;
+    setEditing(raw);
+    setEditForm({ title:raw.title, desc:raw.desc, price:String(raw.price), deposit:String(raw.deposit || 0), metro:raw.metro || "28 May", photo:null, blocked:[], origBlocked:[], booked:[] });
+    try {
+      const [blocks, all] = await Promise.all([api.fetchBlocks(raw.dbId), api.bookedDates(raw.dbId)]);
+      setEditForm(f => f && ({ ...f, blocked:blocks, origBlocked:blocks, booked:all.filter(d => !blocks.includes(d)) }));
+    } catch {}
+  };
+  const saveEdit = async () => {
+    const f = editForm, it = editing;
+    if (!f.title.trim()) { showNotif("Give your item a name first", "error"); return; }
+    setBusy(true);
+    try {
+      const fields = { title:f.title.trim(), description:f.desc, price:parseInt(f.price) || it.price, deposit:parseInt(f.deposit) || 0, metro: it.city === "Baku" ? f.metro : it.metro };
+      if (f.photo) fields.photo_url = await api.uploadMedia(user.id, f.photo);
+      const row = await api.updateListing(it.dbId, fields);
+      await api.saveBlocks(it.dbId, f.blocked.filter(d => !f.origBlocked.includes(d)), f.origBlocked.filter(d => !f.blocked.includes(d)));
+      setDbItems(xs => xs.map(x => x.id === it.id ? { ...fromDb(row), bookedDates:[...f.booked, ...f.blocked] } : x));
+      setEditing(null); showNotif("Changes saved");
+    } catch (e) { showNotif(e.message, "error"); } finally { setBusy(false); }
+  };
+
   const openRealBooking = async r => {
     try {
       const code = await api.bookingCode(r.id);
@@ -690,7 +855,7 @@ export default function App() {
     <div key={item.id} className="card card-hover" onClick={()=>openListing(item)} style={{ animation:`fadeUp 0.45s ease ${Math.min(i,8)*0.04}s both`, overflow:"hidden" }}>
       <ItemPhoto item={item} height="200px">
         <div className="ph-shade" style={{ position:"absolute", inset:0 }} />
-        <button onClick={e=>toggleSave(item.id,e)} aria-label={saved.includes(item.id)?t("Remove from saved"):t("Save")} style={{ position:"absolute", top:"12px", right:"12px", width:"32px", height:"32px", borderRadius:"50%", background:"rgba(255,255,255,0.92)", border:"none", cursor:"pointer", fontSize:"15px", display:"flex", alignItems:"center", justifyContent:"center" }}>
+        <button className={saved.includes(item.id) ? "heart on" : "heart"} onClick={e=>toggleSave(item.id,e)} aria-label={saved.includes(item.id)?t("Remove from saved"):t("Save")} style={{ position:"absolute", top:"12px", right:"12px", width:"32px", height:"32px", borderRadius:"50%", background:"rgba(255,255,255,0.92)", border:"none", cursor:"pointer", fontSize:"15px", display:"flex", alignItems:"center", justifyContent:"center" }}>
           {saved.includes(item.id) ? "❤️" : "🤍"}
         </button>
         <div style={{ position:"absolute", top:"12px", left:"12px", display:"flex", gap:"4px" }}>
@@ -841,6 +1006,23 @@ export default function App() {
       body{padding-bottom:calc(64px + env(safe-area-inset-bottom,0px));}
       .notif{bottom:calc(84px + env(safe-area-inset-bottom,0px));}
     }
+    .bell{position:relative;}
+    .bell .badge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:100px;background:#EF4444;color:#fff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;border:2px solid var(--bg);animation:pop 0.3s ease;}
+    .bell-panel{width:min(360px, calc(100vw - 24px));overflow:hidden;box-shadow:0 16px 48px rgba(0,0,0,0.18);animation:slideDown 0.2s ease;}
+    .bell-row{display:flex;gap:10px;align-items:flex-start;width:100%;padding:12px 14px;background:none;border:none;border-bottom:1px solid var(--line);cursor:pointer;text-align:left;font-family:inherit;font-size:13px;color:var(--ink);line-height:1.45;}
+    .bell-row:hover{background:var(--soft);}
+    .bell-ic{width:32px;height:32px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:15px;}
+    .notif{display:flex;align-items:center;gap:10px;max-width:calc(100vw - 32px);white-space:normal;}
+    .notif-ic{width:20px;height:20px;border-radius:50%;background:rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0;}
+    .heart{transition:transform 0.15s;}
+    .heart:active{transform:scale(0.85);}
+    .heart.on{animation:heartpop 0.35s ease;}
+    @keyframes heartpop{0%{transform:scale(1)}40%{transform:scale(1.35)}100%{transform:scale(1)}}
+    .skel{border-radius:8px;background:linear-gradient(90deg,var(--soft2) 25%,var(--line) 50%,var(--soft2) 75%);background-size:200% 100%;animation:shimmer 1.2s linear infinite;}
+    .skel-card{overflow:hidden;}
+    .recent-row{display:flex;gap:12px;overflow-x:auto;padding-bottom:6px;scroll-snap-type:x proximity;}
+    .recent-card{flex:0 0 150px;scroll-snap-align:start;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:8px;cursor:pointer;text-align:left;font-family:inherit;transition:transform 0.15s;}
+    .recent-card:hover{transform:translateY(-2px);}
     .theme-btn{width:34px;height:34px;border-radius:50%;border:1.5px solid var(--line2);background:var(--card);cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
     .lang{display:flex;background:var(--card);border:1.5px solid var(--line2);border-radius:100px;padding:2px;}
     .lang button{border:none;background:none;border-radius:100px;padding:5px 9px;font-family:'DM Sans','Inter',sans-serif;font-size:11px;font-weight:700;color:var(--muted2);cursor:pointer;}
@@ -897,6 +1079,7 @@ export default function App() {
     .cal-day{aspect-ratio:1;border:none;background:var(--card);border-radius:8px;font-family:'DM Sans','Inter',sans-serif;font-size:13px;color:var(--ink);cursor:pointer;transition:background 0.12s;font-variant-numeric:tabular-nums;}
     .cal-day:hover:not(:disabled){background:var(--g100);}
     .cal-day:disabled{background:transparent;color:var(--muted2);cursor:not-allowed;}
+    .cal-day.blocked,.cal-day.blocked:hover:not(:disabled){background:#EF4444;color:#fff;font-weight:700;}
     .cal-day.booked{text-decoration:line-through;color:var(--muted2);background:var(--soft2);}
     .cal-day.today{box-shadow:inset 0 0 0 1.5px #111;}
     .cal-day.in,.cal-day.in:hover:not(:disabled){background:var(--g100);color:var(--g800);border-radius:0;}
@@ -981,7 +1164,7 @@ export default function App() {
       <div className="overlay" onClick={()=>setChatWith(null)} style={{ alignItems:"flex-end" }}>
         <div className="chat" onClick={e=>e.stopPropagation()} role="dialog" aria-label={t("Chat with {o}", { o:item.owner })}>
           <div style={{ display:"flex", alignItems:"center", gap:"12px", padding:"14px 16px", borderBottom:"1px solid var(--line)" }}>
-            <Avatar name={otherName} size={38} bg="#16A34A" />
+            <Avatar name={otherName} src={iAmOwner ? null : item.ownerAvatar} size={38} bg="#16A34A" />
             <div style={{ flex:1, minWidth:0 }}>
               <div style={{ fontWeight:700, fontSize:"15px", color:"var(--ink)" }}>{otherName}</div>
               <div style={{ fontSize:"12px", color:"var(--muted)", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{item.title}</div>
@@ -1032,6 +1215,116 @@ export default function App() {
     </div>
   );
 
+  // ── OVERLAYS: new password, edit listing, report, notifications ─────────
+  const renderOverlays = () => <>
+    {newPwOpen && (
+      <div className="overlay">
+        <div className="modal" role="dialog" aria-label={t("Choose a new password")}>
+          <div style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"24px", fontWeight:600, color:"var(--ink)", marginBottom:"12px" }}>{t("Choose a new password")}</div>
+          <input className="inp" type="password" autoComplete="new-password" placeholder={t("New password (at least 6 characters)")} value={newPw} onChange={e=>setNewPw(e.target.value)} />
+          <button className="btn btn-green btn-lg btn-full" style={{ marginTop:"12px" }} disabled={busy} onClick={async ()=>{
+            if (newPw.length < 6) { showNotif("The password needs at least 6 characters.", "error"); return; }
+            setBusy(true);
+            try { await api.setNewPassword(newPw); setNewPwOpen(false); setNewPw(""); showNotif("Password changed ✓"); }
+            catch (e) { showNotif(e.message, "error"); } finally { setBusy(false); }
+          }}>{t("Save new password")}</button>
+        </div>
+      </div>
+    )}
+
+    {editing && editForm && (
+      <div className="overlay" onClick={()=>setEditing(null)}>
+        <div className="modal" style={{ maxWidth:"520px" }} onClick={e=>e.stopPropagation()} role="dialog" aria-label={t("Edit listing")}>
+          <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"14px" }}>
+            <div style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"24px", fontWeight:600, color:"var(--ink)" }}>{t("Edit listing")}</div>
+            <button className="btn btn-ghost" onClick={()=>setEditing(null)} aria-label={t("Close")} style={{ fontSize:"20px", padding:"4px 10px" }}>×</button>
+          </div>
+          <div style={{ display:"grid", gap:"12px" }}>
+            <label className="slot" style={{ aspectRatio:"16/7", borderStyle:"solid" }}>
+              <img src={editForm.photo || editing.photo} alt="" />
+              <span className="pill-dark" style={{ position:"absolute", bottom:"8px", right:"8px", zIndex:1 }}>📷 {t("Change photo")}</span>
+              <input type="file" accept="image/*" aria-label={t("Change photo")} onChange={e=>readPhoto(e.target.files?.[0], url=>setEditForm(f=>({ ...f, photo:url })))} />
+            </label>
+            <label style={{ fontSize:"13px", fontWeight:600, color:"var(--ink2)" }}>{t("Title")}
+              <input className="inp" style={{ marginTop:"6px" }} value={editForm.title} onChange={e=>setEditForm(f=>({ ...f, title:e.target.value }))} /></label>
+            <label style={{ fontSize:"13px", fontWeight:600, color:"var(--ink2)" }}>{t("Description")}
+              <textarea className="inp" rows={3} style={{ marginTop:"6px" }} value={editForm.desc} onChange={e=>setEditForm(f=>({ ...f, desc:e.target.value }))} /></label>
+            <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"10px" }}>
+              <label style={{ fontSize:"13px", fontWeight:600, color:"var(--ink2)" }}>{t("Daily price")} (₼)
+                <input className="inp" type="number" min="1" style={{ marginTop:"6px" }} value={editForm.price} onChange={e=>setEditForm(f=>({ ...f, price:e.target.value }))} /></label>
+              <label style={{ fontSize:"13px", fontWeight:600, color:"var(--ink2)" }}>{t("Deposit")} (₼)
+                <input className="inp" type="number" min="0" style={{ marginTop:"6px" }} value={editForm.deposit} onChange={e=>setEditForm(f=>({ ...f, deposit:e.target.value }))} /></label>
+            </div>
+            {editing.city === "Baku" && <label style={{ fontSize:"13px", fontWeight:600, color:"var(--ink2)" }}>{t("Metro station")}
+              <select className="inp" style={{ marginTop:"6px" }} value={editForm.metro} onChange={e=>setEditForm(f=>({ ...f, metro:e.target.value }))}>{METRO.map(m=><option key={m} value={m}>{t(m)}</option>)}</select></label>}
+            <div>
+              <div style={{ fontSize:"13px", fontWeight:600, color:"var(--ink2)", marginBottom:"4px" }}>{t("Days you're not available")}</div>
+              <div style={{ fontSize:"12px", color:"var(--muted)", marginBottom:"8px" }}>{t("Tap days to block them. Renters can't book blocked days.")}</div>
+              <BlockCalendar blocked={editForm.blocked} booked={editForm.booked} onToggle={d=>setEditForm(f=>({ ...f, blocked: f.blocked.includes(d) ? f.blocked.filter(x=>x!==d) : [...f.blocked, d] }))} />
+            </div>
+            <button className="btn btn-green btn-lg btn-full" onClick={saveEdit} disabled={busy}>{busy ? t("Saving…") : t("Save changes")}</button>
+          </div>
+        </div>
+      </div>
+    )}
+
+    {bellOpen && (
+      <div className="overlay" style={{ background:"transparent", alignItems:"flex-start", justifyContent:"flex-end", padding:"64px 12px 0" }} onClick={()=>setBellOpen(false)}>
+        <div className="card bell-panel" onClick={e=>e.stopPropagation()} role="dialog" aria-label={t("Notifications")}>
+          <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"12px 14px", borderBottom:"1px solid var(--line)" }}>
+            <strong style={{ color:"var(--ink)" }}>🔔 {t("Notifications")}</strong>
+            {unread > 0 && <button className="btn btn-ghost" style={{ fontSize:"12px", padding:"4px 8px" }} onClick={markSeen}>{t("Mark all as read")}</button>}
+          </div>
+          <div style={{ maxHeight:"60vh", overflowY:"auto" }}>
+            {unread === 0 && <div style={{ padding:"28px 14px", textAlign:"center", fontSize:"13px", color:"var(--muted)" }}>✨ {t("You're all caught up.")}</div>}
+            {activity.bookings.map(b => (
+              <button key={"b"+b.id} className="bell-row" onClick={()=>{ setBellOpen(false); setDashTab("bookings"); go("dashboard"); }}>
+                <span className="bell-ic" style={{ background:"var(--g100)" }}>📅</span>
+                <span><strong>{t("New booking")}</strong><br/>{t("{r} booked {x}", { r:b.renter?.name || t("Renter"), x:b.listing?.title || "" })} · {fmtRange(b.start_date, b.end_date)}</span>
+              </button>
+            ))}
+            {activity.messages.map(m => {
+              const it = findItem(api.toAppId(m.listing_id));
+              return (
+                <button key={"m"+m.id} className="bell-row" onClick={()=>{ setBellOpen(false); if (it) openChat(it, m.renter_id); }}>
+                  <span className="bell-ic" style={{ background:"var(--b50)" }}>💬</span>
+                  <span><strong>{t("New message")}</strong>{it ? " · " + it.title : ""}<br/><span style={{ color:"var(--muted)" }}>{m.body.slice(0, 80)}</span></span>
+                </button>
+              );
+            })}
+            {activity.support.map(m => (
+              <button key={"s"+m.id} className="bell-row" onClick={()=>{ setBellOpen(false); go("help"); }}>
+                <span className="bell-ic" style={{ background:"var(--y100)" }}>🛟</span>
+                <span><strong>{t("Reply from the LEND team")}</strong><br/><span style={{ color:"var(--muted)" }}>{m.body.slice(0, 80)}</span></span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    )}
+
+    {reporting && (
+      <div className="overlay" onClick={()=>setReporting(null)}>
+        <div className="modal" onClick={e=>e.stopPropagation()} role="dialog" aria-label={t("Report this listing")}>
+          <div style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"24px", fontWeight:600, color:"var(--ink)", marginBottom:"6px" }}>{t("Report this listing")}</div>
+          <p style={{ fontSize:"13px", color:"var(--muted)", marginBottom:"12px" }}>{t("The LEND team will look at it. The owner won't see who reported it.")}</p>
+          <div style={{ display:"grid", gap:"8px", marginBottom:"14px" }}>
+            {["It's fake or misleading","It's a prohibited item","Wrong price or photos","The owner is rude or suspicious","Something else"].map(r=>(
+              <label key={r} style={{ display:"flex", gap:"10px", alignItems:"center", padding:"10px 12px", border:`1.5px solid ${reportReason===r ? "#16A34A" : "var(--line2)"}`, borderRadius:"12px", cursor:"pointer", fontSize:"14px", color:"var(--ink)" }}>
+                <input type="radio" name="report" checked={reportReason===r} onChange={()=>setReportReason(r)} style={{ accentColor:"#16A34A" }} /> {t(r)}
+              </label>
+            ))}
+          </div>
+          <button className="btn btn-red btn-lg btn-full" disabled={!reportReason || busy} style={{ opacity: reportReason ? 1 : 0.5 }} onClick={async ()=>{
+            setBusy(true);
+            try { if (LIVE && reporting.real) await api.reportListing(reporting.dbId, reportReason); setReporting(null); setReportReason(""); showNotif("Thanks. We'll look at it soon."); }
+            catch (e) { showNotif(e.message, "error"); } finally { setBusy(false); }
+          }}>{t("Send report")}</button>
+        </div>
+      </div>
+    )}
+  </>;
+
   // ── BOTTOM TABS (phones) ──────────────────────────────────────────────────
   const renderTabs = () => (
     <nav className={`tabs${screen==="discover" ? " dark" : ""}`} aria-label={t("Main menu")}>
@@ -1051,8 +1344,8 @@ export default function App() {
 
   // ── NOTIFICATION ──────────────────────────────────────────────────────────
   const Notif = () => notif ? (
-    <div className="notif" style={{ background: notif.type==="error" ? "#EF4444" : "#111", color:"#fff" }}>
-      {t(notif.msg)}
+    <div className="notif" role="status" style={{ background: notif.type==="error" ? "#DC2626" : "#111", color:"#fff" }}>
+      <span className="notif-ic">{notif.type==="error" ? "!" : "✓"}</span>{t(notif.msg)}
     </div>
   ) : null;
 
@@ -1062,14 +1355,21 @@ export default function App() {
       <div className="modal" onClick={e=>e.stopPropagation()}>
         <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"24px" }}>
           <div style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"26px", fontWeight:600, color:"var(--ink)" }}>
-            {authMode==="login" ? t("Welcome back") : t("Join lend.")}
+            {authMode==="reset" ? t("Reset your password") : authMode==="login" ? t("Welcome back") : t("Join lend.")}
           </div>
           <button className="btn btn-ghost" onClick={()=>setShowAuth(false)} style={{ fontSize:"20px", padding:"6px 10px" }}>×</button>
         </div>
 
         {authStep === 0 && (
           <div style={{ display:"flex", flexDirection:"column", gap:"12px" }}>
-            {LIVE && <>
+            {authMode === "reset" && <>
+              <p style={{ fontSize:"14px", color:"var(--muted)", lineHeight:1.6 }}>{t("Enter your email and we'll send you a link to choose a new password.")}</p>
+              <input className="inp" placeholder={t("Email address")} type="email" autoComplete="email" value={authForm.email} onChange={e=>setAuthForm(f=>({...f,email:e.target.value}))} onKeyDown={e=>e.key==="Enter"&&handleLogin()} />
+              {authError && <div role="alert" style={{ background:"#FEE2E2", color:"#991B1B", borderRadius:"10px", padding:"10px 12px", fontSize:"13px" }}>{authError}</div>}
+              <button className="btn btn-dark btn-lg btn-full" onClick={handleLogin} disabled={busy}>{busy ? "…" : t("Send reset link")}</button>
+              <button className="btn btn-ghost" onClick={()=>setAuthMode("login")}>{t("← Back to log in")}</button>
+            </>}
+            {authMode !== "reset" && LIVE && <>
               <button className="btn btn-outline btn-lg btn-full" onClick={()=>api.signInWithGoogle().catch(e=>setAuthError(/provider is not enabled|Unsupported provider/i.test(e.message) ? t("Google sign-in is not switched on yet.") : e.message))} style={{ justifyContent:"center", gap:"10px" }}>
                 <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
                 {t("Continue with Google")}
@@ -1080,7 +1380,7 @@ export default function App() {
                 <div style={{ flex:1, height:"1px", background:"var(--line)" }} />
               </div>
             </>}
-            {authMode==="signup" && (
+            {authMode!=="reset" && <>{authMode==="signup" && (
               <input className="inp" placeholder={t("Full name")} value={authForm.name} onChange={e=>setAuthForm(f=>({...f,name:e.target.value}))} />
             )}
             <input className="inp" placeholder={t("Email address")} type="email" autoComplete="email" value={authForm.email} onChange={e=>setAuthForm(f=>({...f,email:e.target.value}))} />
@@ -1104,7 +1404,9 @@ export default function App() {
               </button>
             </div>
 
-            {!LIVE && <><div style={{ display:"flex", alignItems:"center", gap:"12px", margin:"8px 0" }}>
+            {authMode==="login" && LIVE && <button className="btn btn-ghost" style={{ alignSelf:"center", fontSize:"13px", padding:"4px 8px" }} onClick={()=>{ setAuthError(""); setAuthMode("reset"); }}>{t("Forgot password?")}</button>}
+            </>}
+            {!LIVE && authMode!=="reset" && <><div style={{ display:"flex", alignItems:"center", gap:"12px", margin:"8px 0" }}>
               <div style={{ flex:1, height:"1px", background:"var(--line)" }} />
               <span style={{ fontSize:"12px", color:"var(--muted2)" }}>{t("or continue with")}</span>
               <div style={{ flex:1, height:"1px", background:"var(--line)" }} />
@@ -1138,6 +1440,9 @@ export default function App() {
             <button key={l} className={lang===l?"on":""} onClick={()=>setLang(l)} aria-pressed={lang===l}>{l.toUpperCase()}</button>
           ))}
         </div>
+        {LIVE && user && <button className="theme-btn bell" onClick={()=>setBellOpen(o=>!o)} aria-label={t("Notifications")} aria-expanded={bellOpen}>
+          🔔{unread > 0 && <span className="badge">{unread > 9 ? "9+" : unread}</span>}
+        </button>}
         <button className="btn btn-ghost hide-mobile" onClick={()=>go("discover")}>▶ {t("Discover")}</button>
         <button className="btn btn-ghost hide-mobile" onClick={()=>go("ask")}>💬 {t("Ask Baku")}</button>
         {user && <button className="btn btn-ghost hide-mobile" onClick={()=>go("saved")} aria-label={t("Saved")}>❤️ {saved.length || ""}</button>}
@@ -1145,7 +1450,7 @@ export default function App() {
           <>
             <button className="btn btn-ghost hide-mobile" onClick={()=>setScreen("list")}>{t("List an item")}</button>
             <button className="btn btn-ghost hide-mobile" onClick={()=>{ setDashTab("overview"); setScreen("dashboard"); }}>
-              <Avatar name={user.name} size={28} bg="#16A34A" />
+              <Avatar name={user.name} src={user.avatar} size={28} bg="#16A34A" />
               {user.name.split(" ")[0]}
               {!user.verified && <span style={{ width:"8px", height:"8px", borderRadius:"50%", background:"#F59E0B", display:"inline-block" }} />}
             </button>
@@ -1165,7 +1470,7 @@ export default function App() {
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
       {Header({})}
       {showAuth && AuthModal()}
-      {Notif()}{renderChat()}{renderTabs()}
+      {Notif()}{renderChat()}{renderTabs()}{renderOverlays()}
 
       {/* Hero */}
       <div className="hero" style={{ minHeight:"min(100vh, 860px)", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", padding:"120px 16px 72px", textAlign:"center", position:"relative", overflow:"hidden" }}>
@@ -1273,9 +1578,26 @@ export default function App() {
           <button className="btn btn-outline" onClick={()=>{ setCat("all"); setMetroFilter("all"); go("browse"); }}>{t("View all →")}</button>
         </div>
         <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))", gap:"16px" }}>
+          {!dbLoaded && [0,1,2].map(i => <div key={"sk"+i} className="card skel-card"><div className="skel" style={{ height:"200px" }} /><div style={{ padding:"14px 16px", display:"grid", gap:"8px" }}><div className="skel" style={{ height:"14px", width:"70%" }} /><div className="skel" style={{ height:"12px", width:"45%" }} /><div className="skel" style={{ height:"22px", width:"30%" }} /></div></div>)}
           {listings.slice(0,8).map(renderCard)}
         </div>
       </div>
+
+      {/* Recently viewed */}
+      {recent.map(id => findItem(id)).filter(Boolean).length > 0 && (
+        <div style={{ padding:"0 16px 64px", maxWidth:"1200px", margin:"0 auto" }}>
+          <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"24px", fontWeight:700, color:"var(--ink)", marginBottom:"14px" }}>👀 {t("Recently viewed")}</h2>
+          <div className="recent-row">
+            {recent.map(id => findItem(id)).filter(Boolean).map(it => (
+              <button key={it.id} type="button" className="recent-card" onClick={()=>openListing(it)}>
+                <ItemPhoto item={it} height="96px" radius="12px" emojiSize={32} />
+                <span style={{ fontSize:"13px", fontWeight:600, color:"var(--ink)", display:"block", marginTop:"6px", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{it.title}</span>
+                <span style={{ fontSize:"12px", color:"#16A34A", fontWeight:700 }}>₼{it.price}{t("/day")}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Ready kits */}
       <div style={{ padding:"0 16px 80px", maxWidth:"1200px", margin:"0 auto" }}>
@@ -1436,6 +1758,7 @@ export default function App() {
           <span style={{ display:"flex", gap:"14px" }}>
             <a href="#privacy" onClick={e=>{ e.preventDefault(); go("privacy"); }} style={{ fontSize:"12px", color:"rgba(255,255,255,0.55)" }}>{t("Privacy Policy")}</a>
             <a href="#terms" onClick={e=>{ e.preventDefault(); go("terms"); }} style={{ fontSize:"12px", color:"rgba(255,255,255,0.55)" }}>{t("Terms of Use")}</a>
+            <a href="#help" onClick={e=>{ e.preventDefault(); go("help"); }} style={{ fontSize:"12px", color:"rgba(255,255,255,0.55)" }}>{t("Help center")}</a>
           </span>
           <span style={{ fontSize:"12px", color:"rgba(255,255,255,0.2)" }}>{t("Product photos from Unsplash")}</span>
         </div>
@@ -1448,7 +1771,7 @@ export default function App() {
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
       {Header({ minimal:true })}
       {showAuth && AuthModal()}
-      {Notif()}{renderChat()}{renderTabs()}
+      {Notif()}{renderChat()}{renderTabs()}{renderOverlays()}
       <div style={{ maxWidth:"1200px", margin:"0 auto", padding:"90px 16px 60px" }}>
         <div style={{ marginBottom:"20px" }}>
           <div className="searchbar" style={{ maxWidth:"520px" }}>
@@ -1523,7 +1846,7 @@ export default function App() {
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
       {Header({ minimal:true })}
       {showAuth && AuthModal()}
-      {Notif()}{renderChat()}{renderTabs()}
+      {Notif()}{renderChat()}{renderTabs()}{renderOverlays()}
       <div style={{ maxWidth:"1100px", margin:"0 auto", padding:"90px 16px 60px" }}>
         <button className="btn btn-ghost" onClick={()=>go("browse")} style={{ marginBottom:"20px" }}>{t("← Back to browse")}</button>
 
@@ -1594,7 +1917,7 @@ export default function App() {
 
             {/* Owner */}
             {!item.isKit && <div className="card" style={{ padding:"16px 20px", marginBottom:"28px", display:"flex", alignItems:"center", gap:"14px", flexWrap:"wrap" }}>
-              <Avatar name={item.owner} size={48} bg="#16A34A" />
+              <Avatar name={item.owner} src={item.ownerAvatar} size={48} bg="#16A34A" />
               <div style={{ flex:1, minWidth:0 }}>
                 <div style={{ fontWeight:600, fontSize:"15px", color:"var(--ink)", display:"flex", gap:"6px", alignItems:"center", flexWrap:"wrap" }}>{item.owner}{isSuper(item) && <span className="super">★ {t("Super Lender")}</span>}</div>
                 <div style={{ fontSize:"12px", color:"var(--muted2)" }}>{t("Member since {y} · {n} rentals · replies in ~1 hr", { y:item.ownerJoined, n:item.reviews })}</div>
@@ -1729,6 +2052,10 @@ export default function App() {
 
               {item.example && <div style={{ background:"var(--soft2)", borderRadius:"10px", padding:"10px 12px", fontSize:"12px", color:"var(--muted)", marginBottom:"10px" }}>{t("This is an example item, so booking it is only a demo.")}</div>}
               {!item.isKit && <button className="btn btn-outline btn-full" style={{ marginBottom:"10px" }} onClick={()=>openChat(item)}>💬 {t("Message {o}", { o:item.owner })}</button>}
+              {!item.isKit && <div style={{ display:"flex", gap:"8px", marginBottom:"10px" }}>
+                <button className="btn btn-ghost" style={{ flex:1, justifyContent:"center", fontSize:"12px" }} onClick={()=>shareItem(item)}>🔗 {t("Share")}</button>
+                {!(user && item.ownerId === user.id) && <button className="btn btn-ghost" style={{ flex:1, justifyContent:"center", fontSize:"12px" }} onClick={()=>{ if (!user) { setAuthMode("signup"); setShowAuth(true); return; } setReportReason(""); setReporting(item); }}>⚑ {t("Report")}</button>}
+              </div>}
               <div style={{ textAlign:"center", fontSize:"12px", color:"var(--muted2)" }}>{t("Free cancellation up to 24h before · Secure payment")}</div>
             </div>
           </div>
@@ -1755,6 +2082,122 @@ export default function App() {
     showNotif(t("Request posted! Owners nearby will see it."));
   };
 
+  // ── HELP CENTER + CONTACT LEND ────────────────────────────────────────────
+  if (screen === "help") {
+    const faq = FAQ[lang] || FAQ.en;
+    return (
+      <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
+        {Header({ minimal:true })}
+        {showAuth && AuthModal()}
+        {Notif()}{renderChat()}{renderTabs()}{renderOverlays()}
+        <div style={{ maxWidth:"760px", margin:"0 auto", padding:"96px 16px 60px" }}>
+          <div style={{ fontSize:"12px", fontWeight:600, color:"#16A34A", letterSpacing:"2px", textTransform:"uppercase", marginBottom:"10px" }}>🛟 {t("Help center")}</div>
+          <h1 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"clamp(30px,5vw,44px)", fontWeight:700, color:"var(--ink)", lineHeight:1.1, marginBottom:"22px" }}>{t("How can we help?")}</h1>
+          <div className="card" style={{ padding:"4px 18px", marginBottom:"28px" }}>
+            {faq.map(([q, a], i) => (
+              <div key={q} style={{ borderBottom: i < faq.length-1 ? "1px solid var(--line)" : "none" }}>
+                <button type="button" onClick={()=>setHelpOpen(o => o === i ? null : i)} aria-expanded={helpOpen === i}
+                  style={{ width:"100%", display:"flex", justifyContent:"space-between", alignItems:"center", gap:"12px", padding:"16px 0", background:"none", border:"none", cursor:"pointer", textAlign:"left", fontFamily:"inherit", fontSize:"15px", fontWeight:600, color:"var(--ink)" }}>
+                  {q}<span style={{ color:"var(--muted2)", transform: helpOpen === i ? "rotate(45deg)" : "none", transition:"transform 0.2s", fontSize:"20px", lineHeight:1 }}>+</span>
+                </button>
+                {helpOpen === i && <p style={{ fontSize:"14px", color:"var(--ink2)", lineHeight:1.7, paddingBottom:"16px", animation:"fadeIn 0.2s ease" }}>{a}</p>}
+              </div>
+            ))}
+          </div>
+
+          <div className="card" style={{ overflow:"hidden" }}>
+            <div style={{ display:"flex", alignItems:"center", gap:"12px", padding:"16px 18px", borderBottom:"1px solid var(--line)" }}>
+              <div style={{ width:"42px", height:"42px", borderRadius:"12px", background:"#111", color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", fontFamily:"'Fraunces','Lora',serif", fontWeight:700, fontSize:"20px" }}>l<span style={{ color:"#16A34A" }}>.</span></div>
+              <div>
+                <div style={{ fontWeight:700, color:"var(--ink)" }}>{t("Contact the LEND team")}</div>
+                <div style={{ fontSize:"12px", color:"var(--muted)" }}>{t("Real people. We usually answer within a day.")}</div>
+              </div>
+            </div>
+            <div className="chat-body" style={{ minHeight:"160px", maxHeight:"360px" }}>
+              {supportMsgs.length === 0 && <div style={{ textAlign:"center", fontSize:"13px", color:"var(--muted)", padding:"24px 8px" }}>{user ? t("Write your question below.") : t("Log in to write to us.")}</div>}
+              {supportMsgs.map(m => <div key={m.id} className={`bubble ${m.from_team ? "owner" : "me"}`}>{m.body}</div>)}
+            </div>
+            <div style={{ display:"flex", gap:"8px", padding:"10px 12px 14px" }}>
+              <label htmlFor="support-input" className="sr-only">{t("Message")}</label>
+              <input id="support-input" className="inp" placeholder={t("Write a message...")} value={supportInput} onChange={e=>setSupportInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&sendSupportMsg()} />
+              <button className="btn btn-green" onClick={sendSupportMsg} aria-label={t("Send")}>➤</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── ADMIN (LEND team only) ────────────────────────────────────────────────
+  if (screen === "admin" && user?.isAdmin) {
+    const open = adminReports.filter(r => !r.resolved);
+    return (
+      <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
+        {Header({ minimal:true })}
+        {Notif()}{renderChat()}{renderTabs()}{renderOverlays()}
+        <div style={{ maxWidth:"960px", margin:"0 auto", padding:"96px 16px 60px" }}>
+          <h1 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"34px", fontWeight:700, color:"var(--ink)", marginBottom:"6px" }}>🛡 {t("Admin")}</h1>
+          <p style={{ fontSize:"14px", color:"var(--muted)", marginBottom:"18px" }}>{t("Only you can see this page.")}</p>
+          <div style={{ display:"flex", gap:"8px", marginBottom:"18px" }}>
+            <button className={`chip ${adminTab==="support"?"on":""}`} onClick={()=>setAdminTab("support")}>💬 {t("Support")} ({adminInbox.length})</button>
+            <button className={`chip ${adminTab==="reports"?"on":""}`} onClick={()=>setAdminTab("reports")}>⚑ {t("Reports")} ({open.length})</button>
+          </div>
+
+          {adminTab === "support" && (
+            <div className="stack-mobile" style={{ display:"grid", gridTemplateColumns:"280px minmax(0,1fr)", gap:"16px", alignItems:"start" }}>
+              <div className="card" style={{ padding:"6px 12px" }}>
+                {adminInbox.length === 0 && <div style={{ padding:"16px 4px", fontSize:"13px", color:"var(--muted)" }}>{t("No support messages yet.")}</div>}
+                {adminInbox.map(c => (
+                  <button key={c.user_id} type="button" onClick={()=>{ setAdminThread({ userId:c.user_id, name:c.person?.name || "?" }); api.fetchSupport(c.user_id).then(setSupportMsgs); }}
+                    style={{ display:"flex", gap:"10px", alignItems:"center", width:"100%", padding:"10px 4px", background: adminThread?.userId===c.user_id ? "var(--soft)" : "none", border:"none", borderRadius:"10px", cursor:"pointer", textAlign:"left", fontFamily:"inherit" }}>
+                    <Avatar name={c.person?.name || "?"} src={c.person?.avatar_url} size={34} bg="#16A34A" />
+                    <div style={{ minWidth:0 }}>
+                      <div style={{ fontWeight:600, fontSize:"14px", color:"var(--ink)" }}>{c.person?.name || "?"} {!c.from_team && <span style={{ color:"#EF4444" }}>●</span>}</div>
+                      <div style={{ fontSize:"12px", color:"var(--muted)", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{c.from_team ? t("You") + ": " : ""}{c.body}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+              <div className="card" style={{ overflow:"hidden" }}>
+                {!adminThread ? <div style={{ padding:"30px", textAlign:"center", fontSize:"14px", color:"var(--muted)" }}>{t("Choose a conversation.")}</div> : <>
+                  <div style={{ padding:"14px 16px", borderBottom:"1px solid var(--line)", fontWeight:700, color:"var(--ink)" }}>{adminThread.name}</div>
+                  <div className="chat-body" style={{ minHeight:"220px", maxHeight:"420px" }}>
+                    {supportMsgs.map(m => <div key={m.id} className={`bubble ${m.from_team ? "me" : "owner"}`}>{m.body}</div>)}
+                  </div>
+                  <div style={{ display:"flex", gap:"8px", padding:"10px 12px 14px" }}>
+                    <input className="inp" aria-label={t("Reply")} placeholder={t("Reply as the LEND team...")} value={supportInput} onChange={e=>setSupportInput(e.target.value)}
+                      onKeyDown={async e=>{ if (e.key==="Enter" && supportInput.trim()) { const v = supportInput.trim(); setSupportInput(""); await api.sendSupport(adminThread.userId, v, true).catch(err=>showNotif(err.message,"error")); loadAdmin(); } }} />
+                    <button className="btn btn-green" aria-label={t("Send")} onClick={async ()=>{ const v = supportInput.trim(); if (!v) return; setSupportInput(""); await api.sendSupport(adminThread.userId, v, true).catch(err=>showNotif(err.message,"error")); loadAdmin(); }}>➤</button>
+                  </div>
+                </>}
+              </div>
+            </div>
+          )}
+
+          {adminTab === "reports" && (
+            <div style={{ display:"grid", gap:"10px" }}>
+              {adminReports.length === 0 && <div className="card" style={{ padding:"24px", textAlign:"center", fontSize:"14px", color:"var(--muted)" }}>{t("No reports. All good 👍")}</div>}
+              {adminReports.map(r => (
+                <div key={r.id} className="card" style={{ padding:"14px 16px", display:"flex", gap:"14px", alignItems:"center", flexWrap:"wrap", opacity: r.resolved ? 0.55 : 1 }}>
+                  {r.listing?.photo_url && <img src={r.listing.photo_url} alt="" style={{ width:"64px", height:"52px", objectFit:"cover", borderRadius:"10px" }} />}
+                  <div style={{ flex:"1 1 220px", minWidth:0 }}>
+                    <div style={{ fontWeight:600, color:"var(--ink)" }}>{r.listing?.title} <span style={{ fontWeight:400, color:"var(--muted)" }}>· {r.listing?.owner?.name}</span></div>
+                    <div style={{ fontSize:"13px", color:"#EF4444" }}>⚑ {t(r.reason)}</div>
+                    <div style={{ fontSize:"12px", color:"var(--muted2)" }}>{t("Reported by {n}", { n:r.reporter?.name || "?" })} · {fmtDate(r.created_at.slice(0,10))}{r.listing && !r.listing.active ? " · " + t("Paused") : ""}</div>
+                  </div>
+                  {!r.resolved && <div style={{ display:"flex", gap:"6px", flexWrap:"wrap" }}>
+                    {r.listing?.active && <button className="btn btn-red" onClick={()=>api.setListingActive(r.listing_id, false).then(()=>{ setDbItems(xs=>xs.filter(x=>x.dbId!==r.listing_id)); showNotif("Listing paused. Renters can't see it now."); loadAdmin(); }).catch(e=>showNotif(e.message,"error"))}>{t("Pause listing")}</button>}
+                    <button className="btn btn-outline" onClick={()=>api.resolveReport(r.id).then(loadAdmin).catch(e=>showNotif(e.message,"error"))}>{t("Mark as handled")}</button>
+                  </div>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   // ── PRIVACY POLICY / TERMS OF USE ─────────────────────────────────────────
   if (screen === "privacy" || screen === "terms") {
     const doc = LEGAL[screen][lang] || LEGAL[screen].en;
@@ -1762,7 +2205,7 @@ export default function App() {
       <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
         {Header({ minimal:true })}
         {showAuth && AuthModal()}
-        {Notif()}{renderChat()}{renderTabs()}
+        {Notif()}{renderChat()}{renderTabs()}{renderOverlays()}
         <article style={{ maxWidth:"720px", margin:"0 auto", padding:"96px 16px 60px" }}>
           <button className="btn btn-ghost" onClick={()=>go("home")} style={{ marginBottom:"16px" }}>{t("← Back")}</button>
           <h1 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"clamp(30px,5vw,44px)", fontWeight:700, color:"var(--ink)", lineHeight:1.1, marginBottom:"8px" }}>{doc.title}</h1>
@@ -1902,7 +2345,7 @@ export default function App() {
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
       {Header({ minimal:true })}
       {showAuth && AuthModal()}
-      {Notif()}{renderChat()}{renderTabs()}
+      {Notif()}{renderChat()}{renderTabs()}{renderOverlays()}
       <div style={{ maxWidth:"720px", margin:"0 auto", padding:"96px 16px 60px" }}>
         <div style={{ fontSize:"12px", fontWeight:600, color:"#16A34A", letterSpacing:"2px", textTransform:"uppercase", marginBottom:"10px" }}>💬 {t("Ask Baku")}</div>
         <h1 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"clamp(30px,5vw,44px)", fontWeight:700, letterSpacing:"-0.5px", color:"var(--ink)", lineHeight:1.1, textWrap:"balance", marginBottom:"10px" }}>{t("Can't find it? Ask the neighbourhood.")}</h1>
@@ -1973,7 +2416,7 @@ export default function App() {
   if (screen === "verify") return (
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
       {Header({ minimal:true })}
-      {Notif()}{renderChat()}{renderTabs()}
+      {Notif()}{renderChat()}{renderTabs()}{renderOverlays()}
       <div style={{ maxWidth:"560px", margin:"0 auto", padding:"100px 24px 60px" }}>
         <div style={{ textAlign:"center", marginBottom:"40px" }}>
           <div style={{ width:"64px", height:"64px", borderRadius:"20px", background:"var(--g50)", display:"flex", alignItems:"center", justifyContent:"center", margin:"0 auto 16px", fontSize:"28px" }}>🛡</div>
@@ -2041,7 +2484,7 @@ export default function App() {
     return (
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
       {Header({ minimal:true })}
-      {Notif()}{renderChat()}{renderTabs()}
+      {Notif()}{renderChat()}{renderTabs()}{renderOverlays()}
       <div style={{ maxWidth:"560px", margin:"0 auto", padding:"96px 16px 60px" }}>
         <div style={{ textAlign:"center" }}>
           <div style={{ width:"80px", height:"80px", borderRadius:"50%", background:"var(--g100)", display:"flex", alignItems:"center", justifyContent:"center", margin:"0 auto 20px", fontSize:"36px", color:"#16A34A", animation:"pop 0.5s cubic-bezier(0.34,1.56,0.64,1)" }}>✓</div>
@@ -2196,7 +2639,7 @@ export default function App() {
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
       {Header({ minimal:true })}
       {showAuth && AuthModal()}
-      {Notif()}{renderChat()}{renderTabs()}
+      {Notif()}{renderChat()}{renderTabs()}{renderOverlays()}
       <div style={{ maxWidth:"600px", margin:"0 auto", padding:"100px 24px 60px" }}>
         {!user && (
           <div style={{ background:"var(--y100)", border:"1px solid var(--y200)", borderRadius:"16px", padding:"16px 20px", marginBottom:"24px", display:"flex", alignItems:"center", gap:"12px" }}>
@@ -2410,13 +2853,13 @@ export default function App() {
   if (screen === "dashboard" && user) return (
     <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
       {Header({ minimal:true })}
-      {Notif()}{renderChat()}{renderTabs()}
+      {Notif()}{renderChat()}{renderTabs()}{renderOverlays()}
       <div className="stack-mobile" style={{ maxWidth:"1100px", margin:"0 auto", padding:"90px 24px 60px", display:"grid", gridTemplateColumns:"220px 1fr", gap:"32px", alignItems:"start" }}>
 
         {/* Sidebar */}
         <div className="card" style={{ padding:"20px", position:"sticky", top:"90px" }}>
           <div style={{ display:"flex", alignItems:"center", gap:"12px", marginBottom:"24px", paddingBottom:"20px", borderBottom:"1px solid var(--line)" }}>
-            <Avatar name={user.name} size={44} bg="#16A34A" />
+            <Avatar name={user.name} src={user.avatar} size={44} bg="#16A34A" />
             <div>
               <div style={{ fontWeight:600, fontSize:"15px", color:"var(--ink)" }}>{user.name}</div>
               <div style={{ fontSize:"12px", color:"var(--muted2)" }}>{t("Member since {y}", { y:user.joined })}</div>
@@ -2441,6 +2884,8 @@ export default function App() {
             </button>
           ))}
           <div style={{ marginTop:"16px", paddingTop:"16px", borderTop:"1px solid var(--line)" }}>
+            <button className="dash-nav-btn" onClick={()=>go("help")}><span>🛟</span> {t("Help & support")}</button>
+            {user.isAdmin && <button className="dash-nav-btn" onClick={()=>go("admin")}><span>🛡</span> {t("Admin")}</button>}
             <button className="dash-nav-btn" onClick={()=>{ if (LIVE) api.signOut(); setUser(null); setScreen("home"); showNotif(t("Logged out")); }}>
               <span>←</span> {t("Log out")}
             </button>
@@ -2610,7 +3055,7 @@ export default function App() {
                     <div style={{ textAlign:"right", display:"flex", flexDirection:"column", gap:"6px", alignItems:"flex-end" }}>
                       <Badge label={item.availability} color="var(--g100)" text="#16A34A" />
                       <div style={{ display:"flex", gap:"6px" }}>
-                        <button className="btn btn-ghost" style={{ padding:"4px 10px", fontSize:"12px" }}>{t("Edit")}</button>
+                        <button className="btn btn-ghost" style={{ padding:"4px 10px", fontSize:"12px" }} onClick={()=>openEdit(item)}>{t("Edit")}</button>
                         <button className="btn btn-ghost" style={{ padding:"4px 10px", fontSize:"12px", color:"#EF4444" }} onClick={()=>{
                           if (!item.real) return;
                           api.setListingActive(item.dbId, false).then(()=>{ setDbItems(xs=>xs.filter(x=>x.id!==item.id)); showNotif("Listing paused. Renters can't see it now."); }).catch(e=>showNotif(e.message,"error"));
