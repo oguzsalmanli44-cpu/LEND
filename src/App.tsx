@@ -49,6 +49,7 @@ import mangal from "./photos/mangal.jpg";
 import qrcode from "qrcode-generator";
 import * as api from "./backend";
 import { LIVE } from "./backend";
+import { LEGAL, LEGAL_UPDATED, CONTACT_EMAIL } from "./legal";
 import { t, setLang as useLanguage, LANGS, daysLabel, fmtDay, fmtMonthYear } from "./i18n";
 
 // ── Dates ─────────────────────────────────────────────────────────────────
@@ -305,7 +306,17 @@ function RangeCalendar({ booked, range, onChange }) {
 
 // ── Main App ──────────────────────────────────────────────────────────────
 export default function App() {
-  const [screen, setScreen]           = useState("home");
+  // #privacy and #terms (or /privacy, /terms) open the legal pages directly.
+  const legalFromUrl = () => {
+    const h = location.hash.slice(1), p = location.pathname.replace(/^\/+|\/+$/g, "");
+    return ["privacy","terms"].includes(h) ? h : ["privacy","terms"].includes(p) ? p : null;
+  };
+  const [screen, setScreen]           = useState(() => legalFromUrl() || "home");
+  useEffect(() => {
+    const h = () => { const l = legalFromUrl(); if (l) { setScreen(l); window.scrollTo(0, 0); } };
+    window.addEventListener("hashchange", h);
+    return () => window.removeEventListener("hashchange", h);
+  }, []);
   const [cat, setCat]                 = useState("all");
   const [search, setSearch]           = useState("");
   const [lang, setLang]               = useState(() => { try { return localStorage.getItem("lend-lang") || "az"; } catch { return "az"; } });
@@ -470,7 +481,13 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
-  const go = s => { setScreen(s); window.scrollTo(0, 0); };
+  const go = s => {
+    setScreen(s); window.scrollTo(0, 0);
+    try {
+      if (s === "privacy" || s === "terms") { if (location.hash !== "#" + s) location.hash = s; }
+      else if (legalFromUrl()) history.replaceState(null, "", "/" + location.search);
+    } catch {}
+  };
 
   // Read a picked image file into a data URL so it can be shown right away.
   const readPhoto = (file, done) => {
@@ -1072,6 +1089,14 @@ export default function App() {
             <button className="btn btn-dark btn-lg btn-full" onClick={handleLogin} disabled={busy} style={{ marginTop:"8px", opacity: busy ? 0.6 : 1 }}>
               {busy ? "…" : authMode==="login" ? t("Log in") : t("Create account")}
             </button>
+            {authMode==="signup" && (
+              <div style={{ fontSize:"12px", color:"var(--muted)", textAlign:"center", lineHeight:1.6 }}>
+                {t("By creating an account, you agree to LEND's {terms} and {privacy}.").split(/(\{terms\}|\{privacy\})/).map((part,k)=>
+                  part === "{terms}" ? <a key={k} href="#terms" onClick={e=>{ e.preventDefault(); setShowAuth(false); go("terms"); }} style={{ color:"#16A34A", fontWeight:600 }}>{t("Terms of Use")}</a>
+                  : part === "{privacy}" ? <a key={k} href="#privacy" onClick={e=>{ e.preventDefault(); setShowAuth(false); go("privacy"); }} style={{ color:"#16A34A", fontWeight:600 }}>{t("Privacy Policy")}</a>
+                  : part)}
+              </div>
+            )}
             <div style={{ textAlign:"center", fontSize:"13px", color:"var(--muted)" }}>
               {authMode==="login" ? (t("No account?")+" ") : (t("Already have one?")+" ")}
               <button onClick={()=>setAuthMode(m=>m==="login"?"signup":"login")} style={{ background:"none", border:"none", color:"#16A34A", fontWeight:600, cursor:"pointer", fontFamily:"'DM Sans','Inter',sans-serif", fontSize:"13px" }}>
@@ -1408,6 +1433,10 @@ export default function App() {
         </div>
         <div style={{ borderTop:"1px solid rgba(255,255,255,0.06)", paddingTop:"24px", display:"flex", justifyContent:"space-between", flexWrap:"wrap", gap:"12px" }}>
           <span style={{ fontSize:"12px", color:"rgba(255,255,255,0.2)" }}>© {new Date().getFullYear()} {t("lend. · Baku, Azerbaijan")}</span>
+          <span style={{ display:"flex", gap:"14px" }}>
+            <a href="#privacy" onClick={e=>{ e.preventDefault(); go("privacy"); }} style={{ fontSize:"12px", color:"rgba(255,255,255,0.55)" }}>{t("Privacy Policy")}</a>
+            <a href="#terms" onClick={e=>{ e.preventDefault(); go("terms"); }} style={{ fontSize:"12px", color:"rgba(255,255,255,0.55)" }}>{t("Terms of Use")}</a>
+          </span>
           <span style={{ fontSize:"12px", color:"rgba(255,255,255,0.2)" }}>{t("Product photos from Unsplash")}</span>
         </div>
       </div>
@@ -1725,6 +1754,40 @@ export default function App() {
     setAskForm(f => ({ ...f, what:"", budget:"" }));
     showNotif(t("Request posted! Owners nearby will see it."));
   };
+
+  // ── PRIVACY POLICY / TERMS OF USE ─────────────────────────────────────────
+  if (screen === "privacy" || screen === "terms") {
+    const doc = LEGAL[screen][lang] || LEGAL[screen].en;
+    return (
+      <div style={{ minHeight:"100vh", background:BG }}><style>{css}</style>
+        {Header({ minimal:true })}
+        {showAuth && AuthModal()}
+        {Notif()}{renderChat()}{renderTabs()}
+        <article style={{ maxWidth:"720px", margin:"0 auto", padding:"96px 16px 60px" }}>
+          <button className="btn btn-ghost" onClick={()=>go("home")} style={{ marginBottom:"16px" }}>{t("← Back")}</button>
+          <h1 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"clamp(30px,5vw,44px)", fontWeight:700, color:"var(--ink)", lineHeight:1.1, marginBottom:"8px" }}>{doc.title}</h1>
+          <div style={{ fontSize:"13px", color:"var(--muted2)", marginBottom:"20px" }}>{doc.updated}: {LEGAL_UPDATED[lang] || LEGAL_UPDATED.en}</div>
+          <div style={{ display:"flex", gap:"8px", marginBottom:"24px", flexWrap:"wrap" }}>
+            <button className={`chip ${screen==="privacy"?"on":""}`} onClick={()=>go("privacy")}>{LEGAL.privacy[lang]?.title || LEGAL.privacy.en.title}</button>
+            <button className={`chip ${screen==="terms"?"on":""}`} onClick={()=>go("terms")}>{LEGAL.terms[lang]?.title || LEGAL.terms.en.title}</button>
+          </div>
+          <p style={{ fontSize:"16px", color:"var(--ink2)", lineHeight:1.75, marginBottom:"28px", maxWidth:"65ch" }}>{doc.intro}</p>
+          {doc.sections.map(([h, ps]) => (
+            <section key={h} style={{ marginBottom:"26px", maxWidth:"65ch" }}>
+              <h2 style={{ fontSize:"18px", fontWeight:700, color:"var(--ink)", marginBottom:"8px" }}>{h}</h2>
+              {ps.map((para, i) => <p key={i} style={{ fontSize:"15px", color:"var(--ink2)", lineHeight:1.75, marginBottom:"10px" }}>{para}</p>)}
+            </section>
+          ))}
+          <section className="card" style={{ padding:"18px 20px", maxWidth:"65ch" }}>
+            <h2 style={{ fontSize:"18px", fontWeight:700, color:"var(--ink)", marginBottom:"6px" }}>{doc.contactLabel}</h2>
+            {CONTACT_EMAIL
+              ? <div style={{ fontSize:"15px", color:"var(--ink2)", userSelect:"all" }}>{CONTACT_EMAIL}</div>
+              : <div style={{ fontSize:"14px", color:"var(--muted)" }}>{doc.noEmail}</div>}
+          </section>
+        </article>
+      </div>
+    );
+  }
 
   // ── SAVED ─────────────────────────────────────────────────────────────────
   if (screen === "saved") {

@@ -715,4 +715,7 @@ export const RU: Record<string, string> = {
   "Continue with Google": "Продолжить с Google",
   "or with email": "или по почте",
   "Google sign-in is not switched on yet.": "Вход через Google пока не включён.",
+  "Privacy Policy": "Политика конфиденциальности",
+  "Terms of Use": "Условия использования",
+  "By creating an account, you agree to LEND's {terms} and {privacy}.": "Создавая аккаунт, вы соглашаетесь с {terms} и {privacy} LEND.",
 };

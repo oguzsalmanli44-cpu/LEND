@@ -692,4 +692,7 @@ export const AZ: Record<string, string> = {
   "Continue with Google": "Google ilə davam et",
   "or with email": "və ya e-poçtla",
   "Google sign-in is not switched on yet.": "Google ilə giriş hələ aktiv deyil.",
+  "Privacy Policy": "Məxfilik siyasəti",
+  "Terms of Use": "İstifadə şərtləri",
+  "By creating an account, you agree to LEND's {terms} and {privacy}.": "Hesab yaratmaqla LEND-in {terms} və {privacy} ilə razılaşırsınız.",
 };
