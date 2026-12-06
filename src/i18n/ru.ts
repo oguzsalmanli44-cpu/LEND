@@ -811,4 +811,11 @@ export const RU: Record<string, string> = {
   "This owner rents for up to 27 days. Pick fewer days.": "Этот владелец сдаёт максимум на 27 дней. Выберите меньше дней.",
   "Monthly price (₼{r}/day)": "Месячная цена (₼{r} за день)",
   "Weekly price (₼{r}/day)": "Недельная цена (₼{r} за день)",
+  "No discount": "Без скидки",
+  "Your own %": "Свой %",
+  "Choose how much cheaper longer rentals are. We work out the price for you.": "Выберите, насколько дешевле будет долгая аренда. Цену мы посчитаем сами.",
+  "Discount from 7 days": "Скидка от 7 дней",
+  "Discount from 28 days": "Скидка от 28 дней",
+  "The monthly discount is at least as big as the weekly one.": "Месячная скидка не может быть меньше недельной.",
+  "other": "свой",
 };

@@ -788,4 +788,11 @@ export const AZ: Record<string, string> = {
   "This owner rents for up to 27 days. Pick fewer days.": "Bu sahib ən çox 27 günlük icarəyə verir. Daha az gün seçin.",
   "Monthly price (₼{r}/day)": "Aylıq qiymət (gündə ₼{r})",
   "Weekly price (₼{r}/day)": "Həftəlik qiymət (gündə ₼{r})",
+  "No discount": "Endirim yoxdur",
+  "Your own %": "Öz faiziniz",
+  "Choose how much cheaper longer rentals are. We work out the price for you.": "Uzun icarənin nə qədər ucuz olacağını seçin. Qiyməti biz hesablayırıq.",
+  "Discount from 7 days": "7 gündən endirim",
+  "Discount from 28 days": "28 gündən endirim",
+  "The monthly discount is at least as big as the weekly one.": "Aylıq endirim həftəlikdən az ola bilməz.",
+  "other": "digər",
 };

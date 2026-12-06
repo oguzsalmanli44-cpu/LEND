@@ -73,6 +73,17 @@ const weekRate = item => Math.min(item.price, item.priceWeek || item.price);
 const monthRate = item => item.monthly ? Math.min(weekRate(item), item.priceMonth || weekRate(item)) : null;
 const rateFor = (item, days) => days >= 28 && item.monthly ? monthRate(item) : days >= 7 ? weekRate(item) : item.price;
 const maxDays = item => item.monthly ? 90 : 27;
+// Owners choose a discount in %; prices are worked out from the daily price.
+const DEFAULT_WEEK_OFF = 25, DEFAULT_MONTH_OFF = 50;
+const pctNum = (v, def) => { const n = parseInt(v); return isNaN(n) ? def : Math.min(90, Math.max(0, n)); };
+const pctPrice = (daily, off) => Math.max(1, Math.round(daily * (1 - off / 100)));
+const formTiers = f => {
+  const d = parseInt(f.price) || 0;
+  const wOff = pctNum(f.weekOff, DEFAULT_WEEK_OFF), mOff = Math.max(wOff, pctNum(f.monthOff, DEFAULT_MONTH_OFF));
+  const w = pctPrice(d, wOff), m = f.monthly ? Math.min(w, pctPrice(d, mOff)) : null;
+  return { d, wOff, mOff, w, m };
+};
+const offOf = (item, rate) => item.price ? Math.round((1 - rate / item.price) * 100) : 0;
 function quote(item, days, delivery = false) {
   const base = item.price * days;              // at the normal daily price
   const charged = rateFor(item, days) * days;  // with the weekly or monthly price
@@ -149,7 +160,7 @@ const REVIEW_TEXTS = [
 const REVIEWERS = ["Sara M.","Ali K.","Lena B.","Musa T.","Aysel N.","Kənan B.","Nərmin S."];
 const hash = s => [...s].reduce((a,c)=>a + c.charCodeAt(0), 0);
 
-const EMPTY_LIST_FORM = { title:"", cat:"cameras", price:"", priceWeek:"", priceMonth:"", monthly:false, deposit:"", retail:"", desc:"", city:"Baku", metro:"28 May", rules:"", photo:null, video:null };
+const EMPTY_LIST_FORM = { title:"", cat:"cameras", price:"", weekOff:"", monthOff:"", monthly:false, deposit:"", retail:"", desc:"", city:"Baku", metro:"28 May", rules:"", photo:null, video:null };
 
 // Example requests for "Ask Baku".
 const SAMPLE_REQUESTS = [
@@ -732,8 +743,8 @@ export default function App() {
         const row = await api.createListing({
           title:listForm.title.trim(), description:listForm.desc, cat:listForm.cat, city:listForm.city,
           metro:listForm.city === "Baku" ? listForm.metro : null, price:parseInt(listForm.price) || 20,
-          price_week:parseInt(listForm.priceWeek) || Math.max(1, Math.round((parseInt(listForm.price) || 20) * WEEK_FACTOR)),
-          price_month:listForm.monthly ? (parseInt(listForm.priceMonth) || Math.max(1, Math.round((parseInt(listForm.price) || 20) * MONTH_FACTOR))) : null,
+          price_week:formTiers({ ...listForm, price:listForm.price || "20" }).w,
+          price_month:formTiers({ ...listForm, price:listForm.price || "20" }).m,
           monthly:!!listForm.monthly,
           deposit:parseInt(listForm.deposit) || 0, retail:parseInt(listForm.retail) || null,
           rules:listForm.rules ? listForm.rules.split("\n").map(x=>x.trim()).filter(Boolean) : [], photo_url, video_url,
@@ -751,8 +762,8 @@ export default function App() {
       ownerRating: 5.0, ownerJoined:"2025",
       city: listForm.city,
       price: parseInt(listForm.price) || 20,
-      priceWeek: parseInt(listForm.priceWeek) || Math.max(1, Math.round((parseInt(listForm.price) || 20) * WEEK_FACTOR)),
-      priceMonth: parseInt(listForm.priceMonth) || Math.max(1, Math.round((parseInt(listForm.price) || 20) * MONTH_FACTOR)),
+      priceWeek: formTiers({ ...listForm, price:listForm.price || "20" }).w,
+      priceMonth: formTiers({ ...listForm, price:listForm.price || "20", monthly:true }).m,
       monthly: !!listForm.monthly,
       deposit: parseInt(listForm.deposit) || 50,
       rating: 5.0, reviews: 0,
@@ -833,7 +844,8 @@ export default function App() {
     if (!LIVE || !item.real) { showNotif("Editing works on the real website for your own items.", "error"); return; }
     const raw = dbItems.find(x => x.id === item.id) || item;
     setEditing(raw);
-    setEditForm({ title:raw.title, desc:raw.desc, price:String(raw.price), priceWeek:raw.priceWeek ? String(raw.priceWeek) : "", priceMonth:raw.priceMonth ? String(raw.priceMonth) : "", monthly:!!raw.monthly, deposit:String(raw.deposit || 0), metro:raw.metro || "28 May", photo:null, blocked:[], origBlocked:[], booked:[] });
+    setEditForm({ title:raw.title, desc:raw.desc, price:String(raw.price),
+      weekOff:String(raw.priceWeek ? offOf(raw, raw.priceWeek) : DEFAULT_WEEK_OFF), monthOff:String(raw.priceMonth ? offOf(raw, raw.priceMonth) : DEFAULT_MONTH_OFF), monthly:!!raw.monthly, deposit:String(raw.deposit || 0), metro:raw.metro || "28 May", photo:null, blocked:[], origBlocked:[], booked:[] });
     try {
       const [blocks, all] = await Promise.all([api.fetchBlocks(raw.dbId), api.bookedDates(raw.dbId)]);
       setEditForm(f => f && ({ ...f, blocked:blocks, origBlocked:blocks, booked:all.filter(d => !blocks.includes(d)) }));
@@ -846,8 +858,8 @@ export default function App() {
     try {
       const daily = parseInt(f.price) || it.price;
       const fields = { title:f.title.trim(), description:f.desc, price:daily, deposit:parseInt(f.deposit) || 0, metro: it.city === "Baku" ? f.metro : it.metro,
-        price_week: parseInt(f.priceWeek) || Math.max(1, Math.round(daily * WEEK_FACTOR)),
-        price_month: f.monthly ? (parseInt(f.priceMonth) || Math.max(1, Math.round(daily * MONTH_FACTOR))) : null, monthly: !!f.monthly };
+        price_week: formTiers({ ...f, price:String(daily) }).w,
+        price_month: formTiers({ ...f, price:String(daily) }).m, monthly: !!f.monthly };
       if (f.photo) fields.photo_url = await api.uploadMedia(user.id, f.photo);
       const row = await api.updateListing(it.dbId, fields);
       await api.saveBlocks(it.dbId, f.blocked.filter(d => !f.origBlocked.includes(d)), f.origBlocked.filter(d => !f.blocked.includes(d)));
@@ -877,26 +889,35 @@ export default function App() {
 
   // Weekly and monthly price inputs, used when listing and when editing.
   const renderTierInputs = (f, setF) => {
-    const daily = parseInt(f.price) || 0;
-    const sugW = Math.max(1, Math.round(daily * WEEK_FACTOR)), sugM = Math.max(1, Math.round(daily * MONTH_FACTOR));
-    const w = parseInt(f.priceWeek) || sugW, m = parseInt(f.priceMonth) || sugM;
+    const { d, wOff, mOff, w, m } = formTiers(f);
+    const pctPicker = ({ value, field, options, min = 0 }) => (
+      <div className="pct-row">
+        {options.map(o => (
+          <button key={o} type="button" className={`pct ${value === o ? "on" : ""}`} disabled={o < min} onClick={()=>setF(x=>({ ...x, [field]:String(o) }))}>{o === 0 ? t("No discount") : `−${o}%`}</button>
+        ))}
+        <span className={`tier-input${!options.includes(value) ? " on" : ""}`}><input type="number" min="0" max="90" inputMode="numeric" value={options.includes(Number(f[field])) ? "" : f[field]} placeholder={t("other")} onFocus={e=>e.target.select()} onChange={e=>setF(x=>({ ...x, [field]:e.target.value }))} aria-label={t("Your own %")} />%</span>
+      </div>
+    );
     return (
       <div className="tier-box">
         <div style={{ fontSize:"13px", fontWeight:700, color:"var(--ink)" }}>📆 {t("Longer rentals")}</div>
-        <div style={{ fontSize:"12px", color:"var(--muted)", marginBottom:"10px" }}>{t("Set a lower price per day for longer rentals. We filled in a suggestion; you can change it.")}</div>
-        <label className="tier-row">
-          <span>{t("7+ days, per day")}<small>{t("Suggested ₼{n}", { n:sugW })}</small></span>
-          <span className="tier-input">₼<input type="number" min="1" inputMode="numeric" value={f.priceWeek} placeholder={String(sugW)} onChange={e=>setF(x=>({ ...x, priceWeek:e.target.value }))} aria-label={t("7+ days, per day")} /></span>
-        </label>
+        <div style={{ fontSize:"12px", color:"var(--muted)" }}>{t("Choose how much cheaper longer rentals are. We work out the price for you.")}</div>
+
+        <div className="tier-block">
+          <div className="tier-head"><span>{t("Discount from 7 days")}</span><strong>{d ? `₼${w}${t("/day")}` : ""}</strong></div>
+          {pctPicker({ value:wOff, field:"weekOff", options:[0, 10, 20, 25, 30] })}
+        </div>
+
         <label className="tier-row" style={{ cursor:"pointer" }}>
           <span>{t("Allow monthly rentals")}<small>{t("Up to 3 months")}</small></span>
           <input type="checkbox" checked={!!f.monthly} onChange={e=>setF(x=>({ ...x, monthly:e.target.checked }))} style={{ width:"20px", height:"20px", accentColor:"#16A34A" }} />
         </label>
         {f.monthly && (
-          <label className="tier-row">
-            <span>{t("28+ days, per day")}<small>{t("= ₼{n} per month", { n:Math.min(m, w) * 30 })}</small></span>
-            <span className="tier-input">₼<input type="number" min="1" inputMode="numeric" value={f.priceMonth} placeholder={String(sugM)} onChange={e=>setF(x=>({ ...x, priceMonth:e.target.value }))} aria-label={t("28+ days, per day")} /></span>
-          </label>
+          <div className="tier-block">
+            <div className="tier-head"><span>{t("Discount from 28 days")}</span><strong>{d ? `₼${m}${t("/day")} · ₼${m * 30}/${t("month")}` : ""}</strong></div>
+            {pctPicker({ value:mOff, field:"monthOff", options:[30, 40, 50, 60], min:wOff })}
+            {pctNum(f.monthOff, DEFAULT_MONTH_OFF) < wOff && <div style={{ fontSize:"11px", color:"var(--muted)" }}>{t("The monthly discount is at least as big as the weekly one.")}</div>}
+          </div>
         )}
       </div>
     );
@@ -1124,11 +1145,20 @@ export default function App() {
     .collage img:first-child{grid-row:1 / 3;}
     .tiers{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--muted);margin:-2px 0 10px;}
     .tiers strong{color:var(--ink);}
+    .tiers .off{font-style:normal;font-weight:700;color:#16A34A;background:var(--g50);border-radius:100px;padding:0 6px;}
     .tier-box{border:1.5px solid var(--line2);border-radius:14px;padding:14px;display:grid;gap:8px;background:var(--card);}
     .tier-row{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:14px;color:var(--ink);}
     .tier-row small{display:block;font-size:11px;color:var(--muted);}
     .tier-input{display:flex;align-items:center;gap:4px;border:1.5px solid var(--line2);border-radius:10px;padding:6px 10px;background:var(--soft);font-weight:700;color:var(--muted);}
-    .tier-input input{width:70px;border:none;outline:none;background:transparent;font-size:16px;font-weight:700;color:var(--ink);font-family:inherit;}
+    .tier-block{display:grid;gap:8px;padding-top:6px;}
+    .tier-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:14px;color:var(--ink);}
+    .tier-head strong{color:#16A34A;font-size:14px;white-space:nowrap;}
+    .pct-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
+    .pct{border:1.5px solid var(--line2);background:var(--card);border-radius:100px;padding:6px 11px;font-family:inherit;font-size:12px;font-weight:700;color:var(--ink2);cursor:pointer;}
+    .pct.on{background:#16A34A;border-color:#16A34A;color:#fff;}
+    .tier-input.on{border-color:#16A34A;}
+    .pct:disabled{opacity:0.35;cursor:not-allowed;}
+    .tier-input input{width:44px;border:none;outline:none;background:transparent;font-size:16px;font-weight:700;color:var(--ink);font-family:inherit;}
     .tip{font-size:12px;color:var(--y800);background:var(--y100);border-radius:10px;padding:8px 10px;margin-bottom:8px;}
     .pill-kit{background:var(--inverse);border-radius:100px;padding:3px 10px;font-size:10px;font-weight:700;color:#fff;}
     .metro-m{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:#E4002B;color:#fff;font-size:9px;font-weight:700;flex-shrink:0;}
@@ -2041,8 +2071,8 @@ export default function App() {
               </div>
               {(weekRate(item) < item.price || item.monthly) && (
                 <div className="tiers">
-                  {weekRate(item) < item.price && <span><strong>₼{weekRate(item)}</strong>{t("/day")} · {t("from 7 days")}</span>}
-                  {item.monthly && <span><strong>₼{monthRate(item) * 30}</strong>/{t("month")} · {t("up to 3 months")}</span>}
+                  {weekRate(item) < item.price && <span><strong>₼{weekRate(item)}</strong>{t("/day")} · {t("from 7 days")} <em className="off">−{offOf(item, weekRate(item))}%</em></span>}
+                  {item.monthly && <span><strong>₼{monthRate(item) * 30}</strong>/{t("month")} · {t("up to 3 months")} <em className="off">−{offOf(item, monthRate(item))}%</em></span>}
                 </div>
               )}
               <div style={{ display:"flex", alignItems:"center", gap:"4px", marginBottom:"18px" }}>
@@ -2852,8 +2882,8 @@ export default function App() {
                       <div style={{ fontSize:"13px", color:"var(--g800)", fontWeight:600, marginBottom:"8px" }}>{t("💰 Your earnings breakdown")}</div>
                       {[
                         [t("Per rental (1 day)"), `₼${Math.round(parseInt(listForm.price)*0.9)}`],
-                        [t("Per week"), `₼${Math.round((parseInt(listForm.priceWeek) || Math.round(parseInt(listForm.price)*WEEK_FACTOR))*0.9*7)}`],
-                        ...(listForm.monthly ? [[t("Per monthly rental"), `₼${Math.round((parseInt(listForm.priceMonth) || Math.round(parseInt(listForm.price)*MONTH_FACTOR))*0.9*30)}`]] : []),
+                        [t("Per week"), `₼${Math.round(formTiers(listForm).w*0.9*7)}`],
+                        ...(listForm.monthly ? [[t("Per monthly rental"), `₼${Math.round(formTiers(listForm).m*0.9*30)}`]] : []),
                       ].map(([l,v])=>(
                         <div key={l} style={{ display:"flex", justifyContent:"space-between", fontSize:"13px", color:"var(--g800)", marginBottom:"4px" }}>
                           <span>{l}</span><strong>{v}</strong>
@@ -2878,8 +2908,8 @@ export default function App() {
                     [t("Category"), t(CATS.find(c=>c.id===listForm.cat)?.label || "")],
                     [t("Pickup"), listForm.city === "Baku" ? t("{m} metro, Baku", { m:t(listForm.metro) }) : t(listForm.city)],
                     [t("Daily price"), listForm.price ? `₼${listForm.price}` : "—"],
-                    [t("Weekly price"), `₼${parseInt(listForm.priceWeek) || Math.round((parseInt(listForm.price) || 0)*WEEK_FACTOR)}${t("/day")}`],
-                    [t("Monthly rentals"), listForm.monthly ? `₼${(parseInt(listForm.priceMonth) || Math.round((parseInt(listForm.price) || 0)*MONTH_FACTOR))*30}/${t("month")}` : t("Off")],
+                    [t("Weekly price"), `₼${formTiers(listForm).w}${t("/day")} (−${formTiers(listForm).wOff}%)`],
+                    [t("Monthly rentals"), listForm.monthly ? `₼${formTiers(listForm).m * 30}/${t("month")} (−${formTiers(listForm).mOff}%)` : t("Off")],
                     [t("Deposit"), listForm.deposit ? `₼${listForm.deposit}` : t("None")],
                   ].map(([l,v])=>(
                     <div key={l} style={{ display:"flex", justifyContent:"space-between", fontSize:"14px", padding:"8px 0", borderBottom:"1px solid var(--line)" }}>
