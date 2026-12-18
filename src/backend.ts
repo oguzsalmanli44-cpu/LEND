@@ -169,7 +169,7 @@ export async function bookingCode(bookingId: number) {
   return data!.code as string;
 }
 
-const BOOKING_COLS = "id, listing_id, renter_id, start_date, end_date, delivery, days, total, status, picked_up_at, rating, created_at, listing:listings!inner(" + LISTING_COLS + "), renter:profiles!bookings_renter_id_fkey(name)";
+const BOOKING_COLS = "id, listing_id, renter_id, start_date, end_date, delivery, days, total, status, picked_up_at, returned_at, pickup_photos, rating, created_at, listing:listings!inner(" + LISTING_COLS + "), renter:profiles!bookings_renter_id_fkey(name)";
 
 export async function myRentals(userId: string) {
   const { data, error } = await sb().from("bookings").select(BOOKING_COLS).eq("renter_id", userId).order("created_at", { ascending: false });
@@ -190,6 +190,10 @@ export async function confirmHandover(bookingId: number, code: string) {
 }
 export async function cancelBooking(bookingId: number) {
   const { error } = await sb().rpc("cancel_booking", { bid: bookingId });
+  fail(error);
+}
+export async function setPickupPhoto(bookingId: number, slot: number, url: string) {
+  const { error } = await sb().rpc("set_pickup_photo", { bid: bookingId, slot, url });
   fail(error);
 }
 export async function rateBooking(bookingId: number, stars: number) {
@@ -247,7 +251,7 @@ export async function myConversations() {
 // ── Ask Baku ─────────────────────────────────────────────────────────────────
 export async function fetchRequests() {
   const { data, error } = await sb().from("requests")
-    .select("id, user_id, what, when_key, metro, budget, created_at, author:profiles!requests_user_id_fkey(name), offers(user_id)")
+    .select("id, user_id, what, when_key, metro, budget, created_at, author:profiles!requests_user_id_fkey(name), offers(user_id, listing_id, created_at, helper:profiles(name), listing:listings(id, title, price, photo_url, active))")
     .order("created_at", { ascending: false }).limit(50);
   fail(error);
   return data || [];
@@ -256,9 +260,27 @@ export async function postRequest(row: { what: string; when_key: string; metro: 
   const { error } = await sb().from("requests").insert(row);
   fail(error);
 }
-export async function offerHelp(requestId: number) {
-  const { error } = await sb().from("offers").insert({ request_id: requestId });
+export async function offerHelp(requestId: number, listingId: number | null = null) {
+  const { error } = await sb().from("offers").insert({ request_id: requestId, listing_id: listingId });
   if (error && (error as any).code !== "23505") fail(error);
+}
+
+// ── "Notify me when it's listed" ─────────────────────────────────────────────
+export async function fetchAlerts() {
+  const { data, error } = await sb().from("search_alerts").select("id, query, cat, created_at").order("created_at", { ascending: false });
+  fail(error);
+  return data || [];
+}
+export async function addAlert(query: string, cat: string | null) {
+  const { data, error } = await sb().from("search_alerts").insert({ query: query.trim().toLowerCase().slice(0, 60), cat }).select("id, query, cat, created_at").single();
+  if (error && (error as any).code === "23505") return null;
+  if (error && (error as any).code === "42501") throw new Error("You can keep up to 10 alerts. Remove one first.");
+  fail(error);
+  return data;
+}
+export async function removeAlert(id: number) {
+  const { error } = await sb().from("search_alerts").delete().eq("id", id);
+  fail(error);
 }
 
 // ── Support chat with the LEND team ──────────────────────────────────────────

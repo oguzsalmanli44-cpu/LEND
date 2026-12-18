@@ -33,6 +33,6 @@ export default defineConfig({
     ...(single ? [viteSingleFile()] : []),
     { name: "site-url", transformIndexHtml: { order: "pre", handler: (html: string) => html.replaceAll("%SITE_URL%", site) } },
     // Security rules for the browser: only load code from LEND itself and talk only to our database.
-    ...(single ? [] : [{ name: "csp", transformIndexHtml: (html: string) => html.replace("<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="${csp}" />`) }]),
+    ...(single ? [] : [{ name: "csp", apply: "build" as const, transformIndexHtml: (html: string) => html.replace("<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="${csp}" />`) }]),
   ],
 });

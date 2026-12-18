@@ -37,6 +37,10 @@ makes one self-contained HTML file (`dist-single/index.html`) for sharing a prev
 - Real ratings on items and owners, photo shrinking before upload, spam limits, admin "Block user"
 - `.github/workflows/keep-database-awake.yml` keeps the free Supabase project from pausing
 - Security rules for the browser (Content Security Policy in the built page, headers in `vercel.json`), crash screen, offline notice
+- "Notify me when it's listed": saved search alerts that push to your phone when a matching item is listed
+- Ask Baku: helpers offer one of their own listings; the asker sees who and which item, and gets a push
+- Rental reminders at 09:00 Baku time (pickup day, day before return) via `pg_cron`: `supabase/migrations/011_alerts_offers_reminders.sql`
+- Pickup condition photos are saved on the booking and shown to the owner (`010_pickup_photos.sql`)
 - Fonts are served from the site itself (`public/fonts/`, made by `python3 scripts/build-fonts.py`)
 
 ## Backend (Supabase)
@@ -57,7 +61,7 @@ and update the Terms first.
 Own domain: set the `SITE_URL` environment variable in Vercel (for example `https://lend.az`)
 so link previews use it; otherwise the Vercel production address is used.
 
-Not built yet: card payments and deposits, real ID verification, SMS/push notifications.
+Not built yet: card payments and deposits, real ID verification, SMS.
 
 ## Photos
 
