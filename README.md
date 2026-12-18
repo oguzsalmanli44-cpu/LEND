@@ -32,6 +32,10 @@ makes one self-contained HTML file (`dist-single/index.html`) for sharing a prev
 - Delete my account (Settings), 18+ confirmation at sign-up
 - Admin "Stats & launch" tab: cookie-free visit counts and a switch to hide the example items
 - Link previews for WhatsApp/Telegram/Instagram (`public/og.jpg`, Open Graph tags in `index.html`)
+- Phone notifications (Web Push) for new bookings, messages and support replies: `supabase/functions/push/`
+  (Edge Function, own Web Push code with Web Crypto) and `supabase/migrations/009_push_notifications.sql`
+- Real ratings on items and owners, photo shrinking before upload, spam limits, admin "Block user"
+- `.github/workflows/keep-database-awake.yml` keeps the free Supabase project from pausing
 - Security rules for the browser (Content Security Policy in the built page, headers in `vercel.json`), crash screen, offline notice
 - Fonts are served from the site itself (`public/fonts/`, made by `python3 scripts/build-fonts.py`)
 

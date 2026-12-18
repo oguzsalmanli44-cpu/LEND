@@ -19,7 +19,13 @@ export const toAppId = (dbId: number) => ID_OFFSET + dbId;
 export const toDbId = (appId: number) => appId - ID_OFFSET;
 export const isReal = (appId: number) => appId >= ID_OFFSET && appId < ID_OFFSET * 10;
 
-const fail = (error: any) => { if (error) throw new Error(error.message || String(error)); };
+const fail = (error: any) => {
+  if (!error) return;
+  const m = error.message || String(error);
+  if (/RATE_LIMIT/.test(m)) throw new Error("You're doing that too often. Please wait a little and try again.");
+  if (/BANNED/.test(m)) throw new Error("Your account is blocked. Contact LEND through Help if you think this is a mistake.");
+  throw new Error(m);
+};
 
 // ── Accounts ─────────────────────────────────────────────────────────────────
 export async function signUp(name: string, email: string, password: string) {
@@ -54,7 +60,7 @@ export async function signInWithGoogle() {
 }
 
 export async function getProfile(id: string) {
-  const { data, error } = await sb().from("profiles").select("id, name, points, created_at, avatar_url, is_admin").eq("id", id).single();
+  const { data, error } = await sb().from("profiles").select("id, name, points, created_at, avatar_url, is_admin, banned").eq("id", id).single();
   fail(error);
   return data;
 }
@@ -87,8 +93,27 @@ export async function bookedDates(dbId: number) {
 }
 
 // Upload a photo (data URL) or video (blob URL) into the person's own folder.
+// Phone photos are often 3–8 MB. Shrink them to at most 1600 px as JPEG before uploading:
+// faster uploads on mobile data, faster loading for renters, and much less storage.
+async function shrinkPhoto(blob: Blob): Promise<Blob> {
+  if (!blob.type.startsWith("image/") || blob.type === "image/gif" || typeof createImageBitmap !== "function") return blob;
+  try {
+    const img = await createImageBitmap(blob, { imageOrientation: "from-image" } as ImageBitmapOptions);
+    const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+    if (scale === 1 && blob.size < 900_000) { img.close(); return blob; }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return blob;
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height); img.close();
+    const out: Blob | null = await new Promise(res => canvas.toBlob(res, "image/jpeg", 0.82));
+    return out && out.size < blob.size ? out : blob;
+  } catch { return blob; }
+}
+
 export async function uploadMedia(userId: string, url: string) {
-  const blob = await (await fetch(url)).blob();
+  const blob = await shrinkPhoto(await (await fetch(url)).blob());
   const ext = (blob.type.split("/")[1] || "bin").replace("quicktime", "mov").replace("jpeg", "jpg");
   const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
   const { error } = await sb().storage.from("listing-media").upload(path, blob, { contentType: blob.type, upsert: false });
@@ -264,7 +289,7 @@ export async function reportListing(dbListingId: number, reason: string) {
 }
 export async function fetchReports() {
   const { data, error } = await sb().from("reports")
-    .select("id, reason, resolved, created_at, listing_id, listing:listings(id, title, active, photo_url, owner:profiles!listings_owner_id_fkey(name)), reporter:profiles!reports_reporter_id_fkey(name)")
+    .select("id, reason, resolved, created_at, listing_id, listing:listings(id, title, active, photo_url, owner_id, owner:profiles!listings_owner_id_fkey(name, banned)), reporter:profiles!reports_reporter_id_fkey(name)")
     .order("created_at", { ascending: false }).limit(100);
   fail(error);
   return data || [];
@@ -330,4 +355,69 @@ export async function adminStats() {
   const { data, error } = await sb().rpc("admin_stats");
   fail(error);
   return data;
+}
+
+// Completed rentals and average rating per listing (public numbers only).
+export async function listingStats() {
+  const { data, error } = await sb().rpc("listing_stats");
+  fail(error);
+  return (data || []) as { listing_id: number; owner_id: string; rentals: number; ratings: number; avg_rating: number | null }[];
+}
+
+// Admin: block or unblock an account (also pauses their listings).
+export async function setBanned(userId: string, value: boolean) {
+  const { error } = await sb().rpc("set_banned", { target: userId, value });
+  fail(error);
+}
+
+// ── Phone notifications (Web Push) ─────────────────────────────────────────
+// Public key only; the private key lives in the Supabase function secrets.
+const VAPID_PUBLIC_KEY = "BOgFxsNeRKCg_NOy_1rwTI5a3hTKyAletyyCpibv-GJcqYXCLGoGi1jUb8tDZ_WyJnz8akBGxYyITrjJP3k54Pg";
+const keyBytes = (k: string) => Uint8Array.from(atob(k.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((k.length + 3) % 4)), c => c.charCodeAt(0));
+
+export const pushSupported = () =>
+  typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && window.isSecureContext;
+
+async function swReady() {
+  const reg = (await navigator.serviceWorker.getRegistration()) || (await navigator.serviceWorker.register("/sw.js"));
+  await navigator.serviceWorker.ready;
+  return reg;
+}
+
+// "on" = this phone gets notifications, "off" = not yet, "blocked" = the person said no in the browser.
+export async function pushState(): Promise<"on" | "off" | "blocked" | "unsupported"> {
+  if (!pushSupported()) return "unsupported";
+  if (Notification.permission === "denied") return "blocked";
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && (await reg.pushManager.getSubscription());
+  return sub && Notification.permission === "granted" ? "on" : "off";
+}
+
+export async function enablePush(lang: string) {
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error(perm === "denied" ? "BLOCKED" : "DISMISSED");
+  const reg = await swReady();
+  const sub = (await reg.pushManager.getSubscription()) ||
+    (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(VAPID_PUBLIC_KEY) }));
+  const j = sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } };
+  const { data: u } = await sb().auth.getUser();
+  const { error } = await sb().from("push_subscriptions")
+    .upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, lang, user_id: u.user?.id }, { onConflict: "endpoint" });
+  fail(error);
+}
+
+export async function disablePush() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && (await reg.pushManager.getSubscription());
+  if (!sub) return;
+  await sb().from("push_subscriptions").delete().eq("endpoint", sub.endpoint);
+  await sub.unsubscribe();
+}
+
+// Keeps the notification language in step with the app language.
+export async function updatePushLang(lang: string) {
+  if (!pushSupported() || Notification.permission !== "granted") return;
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && (await reg.pushManager.getSubscription());
+  if (sub) await sb().from("push_subscriptions").update({ lang }).eq("endpoint", sub.endpoint);
 }

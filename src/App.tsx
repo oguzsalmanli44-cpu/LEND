@@ -428,6 +428,9 @@ export default function App() {
   // Launch switch: the LEND team can hide the example items once real people list things.
   const [showSamples, setShowSamples] = useState(true);
   const [stats, setStats]             = useState(null);
+  const [ratingStats, setRatingStats] = useState([]);
+  const [bannedIds, setBannedIds]     = useState([]);
+  const [pushOn, setPushOn]           = useState("unsupported");
   const [adminInbox, setAdminInbox]   = useState([]);
   const [adminThread, setAdminThread] = useState(null); // { userId, name }
   const [adminReports, setAdminReports] = useState([]);
@@ -496,7 +499,16 @@ export default function App() {
   // Listings with their text in the current language.
   const localize = l => ({ ...l, title:t(l.title), desc:t(l.desc), rules:l.rules.map(r=>t(r)), availability:t(l.availability) });
   const samplesOn = !LIVE || showSamples;
-  const listings = [...dbItems, ...(samplesOn ? rawListings : [])].map(l => ({ ...localize(l), example: LIVE && !l.real }));
+  // Real ratings: average stars and completed rentals per item and per owner.
+  const withStats = l => {
+    if (!l.real) return l;
+    const own = ratingStats.filter(x => x.owner_id === l.ownerId), mine = ratingStats.find(x => x.listing_id === l.dbId);
+    const n = own.reduce((a, x) => a + x.ratings, 0);
+    const ownerAvg = n ? +(own.reduce((a, x) => a + (x.avg_rating || 0) * x.ratings, 0) / n).toFixed(1) : 5;
+    return { ...l, rating: mine?.avg_rating ? +mine.avg_rating : 5, reviews: mine?.ratings || 0, rentals: mine?.rentals || 0,
+      ownerRating: ownerAvg, ownerReviews: n, ownerRentals: own.reduce((a, x) => a + x.rentals, 0) };
+  };
+  const listings = [...dbItems, ...(samplesOn ? rawListings : [])].map(l => ({ ...localize(withStats(l)), example: LIVE && !l.real }));
 
   // A database row in the shape the screens use.
   const fromDb = r => ({
@@ -512,7 +524,7 @@ export default function App() {
     try {
       const p = await api.getProfile(au.id);
       let verified = false; try { verified = localStorage.getItem(`lend-verified-${au.id}`) === "1"; } catch {}
-      setUser({ id:au.id, email:au.email, name:p.name || au.email.split("@")[0], points:p.points, joined:p.created_at.slice(0,4), verified, avatar:p.avatar_url, isAdmin:p.is_admin });
+      setUser({ id:au.id, email:au.email, name:p.name || au.email.split("@")[0], points:p.points, joined:p.created_at.slice(0,4), verified, avatar:p.avatar_url, isAdmin:p.is_admin, banned:!!p.banned });
     } catch {}
   };
   const refreshPoints = () => { if (LIVE && user?.id) api.getProfile(user.id).then(p=>setUser(u=>u ? { ...u, points:p.points } : u)).catch(()=>{}); };
@@ -520,6 +532,7 @@ export default function App() {
   useEffect(() => {
     if (!LIVE) return;
     api.fetchListings().then(rows => setDbItems(rows.map(fromDb))).catch(() => {}).finally(() => setDbLoaded(true));
+    api.listingStats().then(setRatingStats).catch(() => {});
     api.getSetting("show_samples").then(v => { if (v === false) setShowSamples(false); }).catch(() => {});
     api.track("visit");
     loadRequests();
@@ -1315,6 +1328,39 @@ export default function App() {
   };
 
   // ── INSTALL AS AN APP ─────────────────────────────────────────────────────
+  // Phone notifications: new bookings, messages and support replies, even when LEND is closed.
+  useEffect(() => { if (LIVE && user?.id) api.pushState().then(setPushOn).catch(() => {}); }, [user?.id]);
+  useEffect(() => { if (LIVE && user?.id && pushOn === "on") api.updatePushLang(lang).catch(() => {}); }, [lang, pushOn]);
+  const renderPush = (compact = false) => {
+    if (!LIVE || !user) return null;
+    if (pushOn === "unsupported") {
+      if (!(isIOS && !standalone)) return null;
+      return compact ? null : (
+        <div className="card" style={{ padding:"16px 18px", display:"flex", gap:"12px", alignItems:"center" }}>
+          <div style={{ fontSize:"24px" }}>🔔</div>
+          <div style={{ fontSize:"13px", color:"var(--muted)", lineHeight:1.6 }}>{t("On iPhone, add LEND to your Home Screen first, then open it from there to turn on notifications.")}</div>
+        </div>
+      );
+    }
+    if (pushOn === "on" && compact) return null;
+    return (
+      <div className="card" style={{ padding:"16px 18px", display:"flex", gap:"14px", alignItems:"center", flexWrap:"wrap", background: pushOn === "off" ? "var(--g50)" : "var(--card)", border: pushOn === "off" ? "1px solid var(--g200)" : undefined }}>
+        <div style={{ fontSize:"26px" }}>🔔</div>
+        <div style={{ flex:"1 1 200px", minWidth:0 }}>
+          <div style={{ fontWeight:600, fontSize:"14px", color:"var(--ink)" }}>{pushOn === "on" ? t("Notifications are on for this device") : t("Get notified on your phone")}</div>
+          <div style={{ fontSize:"12px", color:"var(--muted)", lineHeight:1.5 }}>{pushOn === "blocked" ? t("Notifications are blocked. Allow them for this site in your browser settings.") : t("When someone books your item, sends you a message, or LEND support replies.")}</div>
+        </div>
+        {pushOn === "off" && <button className="btn btn-green" disabled={busy} onClick={async ()=>{
+          setBusy(true);
+          try { await api.enablePush(lang); setPushOn("on"); showNotif(t("Notifications are on 🔔")); }
+          catch (e) { if (e.message === "BLOCKED") setPushOn("blocked"); else if (e.message !== "DISMISSED") showNotif(t("Couldn't turn on notifications on this device. Please try again later."), "error"); }
+          finally { setBusy(false); }
+        }}>{t("Turn on")}</button>}
+        {pushOn === "on" && <button className="btn btn-outline" style={{ fontSize:"12px", padding:"8px 14px" }} onClick={async ()=>{ await api.disablePush().catch(()=>{}); setPushOn("off"); }}>{t("Turn off")}</button>}
+      </div>
+    );
+  };
+
   const renderInstall = () => standalone ? null : (
     <div className="card" style={{ padding:"20px", display:"flex", gap:"16px", alignItems:"center", flexWrap:"wrap" }}>
       <div style={{ width:"56px", height:"56px", borderRadius:"14px", background:"#111", color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", fontFamily:"'Fraunces','Lora',serif", fontWeight:700, fontSize:"26px", flexShrink:0 }}>l<span style={{ color:"#16A34A" }}>.</span></div>
@@ -1466,6 +1512,7 @@ export default function App() {
 
   // ── NOTIFICATION ──────────────────────────────────────────────────────────
   const Notif = () => <>
+    {user?.banned && <div role="alert" style={{ position:"fixed", bottom:"76px", left:"12px", right:"12px", zIndex:390, background:"#991B1B", color:"#fff", fontSize:"13px", fontWeight:600, textAlign:"center", padding:"10px 14px", borderRadius:"12px" }}>{t("Your account is blocked. Contact LEND through Help if you think this is a mistake.")}</div>}
     {!online && <div role="status" style={{ position:"fixed", top:0, left:0, right:0, zIndex:400, background:"#B45309", color:"#fff", fontSize:"13px", fontWeight:600, textAlign:"center", padding:"6px 12px" }}>{t("You're offline. Changes will work again when the internet is back.")}</div>}
     {notif && (
     <div className="notif" role="status" style={{ background: notif.type==="error" ? "#DC2626" : "#111", color:"#fff" }}>
@@ -2056,10 +2103,10 @@ export default function App() {
               <Avatar name={item.owner} src={item.ownerAvatar} size={48} bg="#16A34A" />
               <div style={{ flex:1, minWidth:0 }}>
                 <div style={{ fontWeight:600, fontSize:"15px", color:"var(--ink)", display:"flex", gap:"6px", alignItems:"center", flexWrap:"wrap" }}>{item.owner}{isSuper(item) && <span className="super">★ {t("Super Lender")}</span>}</div>
-                <div style={{ fontSize:"12px", color:"var(--muted2)" }}>{item.reviews ? t("Member since {y} · {n} rentals", { y:item.ownerJoined, n:item.reviews }) : t("Member since {y} · new on LEND", { y:item.ownerJoined })}</div>
+                <div style={{ fontSize:"12px", color:"var(--muted2)" }}>{(item.real ? item.ownerRentals : item.reviews) ? t("Member since {y} · {n} rentals", { y:item.ownerJoined, n:item.real ? item.ownerRentals : item.reviews }) : t("Member since {y} · new on LEND", { y:item.ownerJoined })}</div>
                 <button className="btn btn-ghost" style={{ padding:"4px 0", fontSize:"12px", color:"#16A34A", fontWeight:600 }} onClick={()=>{ setOwnerView(item.owner); go("owner"); }}>{t("View profile →")}</button>
               </div>
-              {item.reviews > 0 && <div style={{ textAlign:"right" }}>
+              {(item.real ? item.ownerReviews : item.reviews) > 0 && <div style={{ textAlign:"right" }}>
                 <Stars r={item.ownerRating} />
                 <div style={{ fontSize:"12px", color:"var(--muted)" }}>{t("{r} rating", { r:item.ownerRating })}</div>
               </div>}
@@ -2267,6 +2314,17 @@ export default function App() {
   }
 
   // ── ADMIN (LEND team only) ────────────────────────────────────────────────
+  // Block or unblock an account. Asks first, because a block also pauses all their listings.
+  const banButton = (userId, name, banned = bannedIds.includes(userId)) => userId === user?.id ? null : (
+    <button className={`btn ${banned ? "btn-outline" : "btn-red"}`} style={{ fontSize:"12px", padding:"6px 12px" }}
+      onClick={async ()=>{
+        if (!banned && !window.confirm(t("Block {n}? They won't be able to list, book or send messages, and their listings will be paused.", { n:name }))) return;
+        try { await api.setBanned(userId, !banned); setBannedIds(ids => banned ? ids.filter(x=>x!==userId) : [...ids, userId]);
+          if (!banned) setDbItems(xs => xs.filter(x => x.ownerId !== userId));
+          showNotif(banned ? t("{n} is unblocked", { n:name }) : t("{n} is blocked", { n:name })); loadAdmin(); }
+        catch (e) { showNotif(e.message, "error"); }
+      }}>{banned ? t("Unblock") : t("🚫 Block user")}</button>
+  );
   if (screen === "admin" && user?.isAdmin) {
     const open = adminReports.filter(r => !r.resolved);
     return (
@@ -2352,7 +2410,10 @@ export default function App() {
               </div>
               <div className="card" style={{ overflow:"hidden" }}>
                 {!adminThread ? <div style={{ padding:"30px", textAlign:"center", fontSize:"14px", color:"var(--muted)" }}>{t("Choose a conversation.")}</div> : <>
-                  <div style={{ padding:"14px 16px", borderBottom:"1px solid var(--line)", fontWeight:700, color:"var(--ink)" }}>{adminThread.name}</div>
+                  <div style={{ padding:"10px 12px 10px 16px", borderBottom:"1px solid var(--line)", fontWeight:700, color:"var(--ink)", display:"flex", justifyContent:"space-between", alignItems:"center", gap:"8px" }}>
+                    <span>{adminThread.name}</span>
+                    {banButton(adminThread.userId, adminThread.name)}
+                  </div>
                   <div className="chat-body" style={{ minHeight:"220px", maxHeight:"420px" }}>
                     {supportMsgs.map(m => <div key={m.id} className={`bubble ${m.from_team ? "me" : "owner"}`}>{m.body}</div>)}
                   </div>
@@ -2380,6 +2441,7 @@ export default function App() {
                   {!r.resolved && <div style={{ display:"flex", gap:"6px", flexWrap:"wrap" }}>
                     {r.listing?.active && <button className="btn btn-red" onClick={()=>api.setListingActive(r.listing_id, false).then(()=>{ setDbItems(xs=>xs.filter(x=>x.dbId!==r.listing_id)); showNotif("Listing paused. Renters can't see it now."); loadAdmin(); }).catch(e=>showNotif(e.message,"error"))}>{t("Pause listing")}</button>}
                     <button className="btn btn-outline" onClick={()=>api.resolveReport(r.id).then(loadAdmin).catch(e=>showNotif(e.message,"error"))}>{t("Mark as handled")}</button>
+                    {r.listing?.owner_id && banButton(r.listing.owner_id, r.listing.owner?.name || "?", r.listing.owner?.banned)}
                   </div>}
                 </div>
               ))}
@@ -2453,7 +2515,8 @@ export default function App() {
   if (screen === "owner" && ownerView) {
     const items = listings.filter(l => l.owner === ownerView);
     const first = items[0] || {};
-    const rentals = items.reduce((a, l) => a + l.reviews, 0);
+    const rentals = first.real ? (first.ownerRentals || 0) : items.reduce((a, l) => a + l.reviews, 0);
+    const showStars = !first.real || first.ownerReviews > 0;
     const h = hash(ownerView);
     const reviews = [0,1,2].map(i => ({ who:REVIEWERS[(h + i*3) % REVIEWERS.length], text:REVIEW_TEXTS[(h + i) % REVIEW_TEXTS.length], stars: i===2 && first.ownerRating < 4.9 ? 4 : 5 }));
     return (
@@ -2468,12 +2531,13 @@ export default function App() {
             <div style={{ flex:"1 1 220px", minWidth:0 }}>
               <h1 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"30px", fontWeight:700, color:"var(--ink)", display:"flex", gap:"10px", alignItems:"center", flexWrap:"wrap" }}>{ownerView}{first.id && isSuper(first) && <span className="super" style={{ fontSize:"12px" }}>★ {t("Super Lender")}</span>}</h1>
               <div style={{ fontSize:"14px", color:"var(--muted)", marginTop:"4px" }}>{t("Member since {y}", { y:first.ownerJoined })} · {t("{n} rentals", { n:rentals })} · <MetroTag station={first.metro} city={first.city} /></div>
-              <div style={{ display:"flex", gap:"6px", alignItems:"center", marginTop:"6px" }}><Stars r={first.ownerRating || 5} /><span style={{ fontSize:"13px", color:"var(--muted)" }}>{t("{r} rating", { r:first.ownerRating })}</span></div>
+              {showStars && <div style={{ display:"flex", gap:"6px", alignItems:"center", marginTop:"6px" }}><Stars r={first.ownerRating || 5} /><span style={{ fontSize:"13px", color:"var(--muted)" }}>{t("{r} rating", { r:first.ownerRating })}</span></div>}
             </div>
             {first.id && <button className="btn btn-green" onClick={()=>openChat(first)}>💬 {t("Message {o}", { o:ownerView })}</button>}
           </div>
           <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"24px", fontWeight:700, color:"var(--ink)", marginBottom:"14px" }}>{t("Items from {o}", { o:ownerView })}</h2>
           <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(240px,1fr))", gap:"16px", marginBottom:"32px" }}>{items.map(renderCard)}</div>
+          {!first.real && <>
           <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", marginBottom:"14px" }}>
             <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"24px", fontWeight:700, color:"var(--ink)" }}>{t("Reviews")}</h2>
             <span style={{ fontSize:"12px", color:"var(--muted2)" }}>{t("example reviews")}</span>
@@ -2488,6 +2552,7 @@ export default function App() {
               </div>
             ))}
           </div>
+          </>}
         </div>
       </div>
     );
@@ -2777,7 +2842,7 @@ export default function App() {
               <div style={{ fontSize:"13px", color:"var(--g800)", marginBottom:"6px" }}>{t("Rate {o}", { o:b.item.owner })}</div>
               <div style={{ display:"flex", gap:"4px" }}>
                 {[1,2,3,4,5].map(n=>(
-                  <button key={n} onClick={()=>{ setBooking(bk=>({ ...bk, rating:n })); if (booking.real) api.rateBooking(booking.dbId, n).catch(()=>{}); showNotif("Thanks for your review! ⭐"); }} aria-label={`${n}`}
+                  <button key={n} onClick={()=>{ setBooking(bk=>({ ...bk, rating:n })); if (booking.real) api.rateBooking(booking.dbId, n).then(()=>api.listingStats().then(setRatingStats)).catch(()=>{}); showNotif("Thanks for your review! ⭐"); }} aria-label={`${n}`}
                     style={{ background:"none", border:"none", fontSize:"26px", cursor:"pointer", color: (booking.rating||0) >= n ? "#F59E0B" : "var(--muted2)" }}>★</button>
                 ))}
               </div>
@@ -3086,6 +3151,7 @@ export default function App() {
         <div>
           {dashTab === "overview" && (
             <div style={{ animation:"fadeUp 0.3s ease" }}>
+              {pushOn === "off" && <div style={{ marginBottom:"16px" }}>{renderPush(true)}</div>}
               <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"28px", fontWeight:700, color:"var(--ink)", marginBottom:"24px" }}>
                 {t("Good morning, {n} 👋", { n:user.name.split(" ")[0] })}
               </h2>
@@ -3343,6 +3409,7 @@ export default function App() {
             <div style={{ animation:"fadeUp 0.3s ease" }}>
               <div style={{ marginBottom:"16px" }}>{renderInstall()}</div>
               <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"28px", fontWeight:700, color:"var(--ink)", marginBottom:"24px" }}>{t("Settings")}</h2>
+              {renderPush() && <div style={{ marginBottom:"16px" }}>{renderPush()}</div>}
               <div style={{ display:"flex", flexDirection:"column", gap:"16px" }}>
                 {[
                   { title:t("Account"), desc:`${user.name}${user.email ? " · " + user.email : ""}`, icon:"👤" },

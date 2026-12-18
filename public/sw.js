@@ -1,5 +1,5 @@
 // Service worker: lets LEND be installed and open the last version offline.
-const CACHE = "lend-v2";
+const CACHE = "lend-v3";
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(["/"])).then(() => self.skipWaiting()));
 });
@@ -24,4 +24,26 @@ self.addEventListener("fetch", e => {
       return res;
     }).catch(() => caches.match(e.request).then(r => r || caches.match("/")))
   );
+});
+
+// Phone notifications sent by LEND (new booking, new message, support reply).
+self.addEventListener("push", e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || "LEND", {
+    body: d.body || "",
+    icon: "/icon-192.png",
+    badge: "/favicon.png",
+    tag: d.tag || undefined,
+    renotify: !!d.tag,
+    data: { url: d.url || "/" },
+  }));
+});
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || "/", self.location.origin).href;
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(list => {
+    for (const c of list) if (new URL(c.url).origin === self.location.origin) { c.focus(); return c.navigate(url).catch(() => {}); }
+    return self.clients.openWindow(url);
+  }));
 });
