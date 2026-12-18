@@ -857,4 +857,10 @@ export const AZ: Record<string, string> = {
   "Message the owner in the app before you book. Ask anything.": "Sifarişdən əvvəl tətbiqdə sahibə yazın. İstədiyinizi soruşun.",
   "Pick your dates and see the full price. Pay the owner at pickup.": "Tarixləri seçin və tam qiyməti görün. Ödənişi götürərkən sahibə edin.",
   "Real items from people in Baku.": "Bakıdakı insanlardan real əşyalar.",
+  "You're offline. Changes will work again when the internet is back.": "İnternet yoxdur. İnternet qayıdanda hər şey yenə işləyəcək.",
+  "💵 How you get paid": "💵 Necə ödəniş alırsınız",
+  "For now the renter pays you directly at pickup, usually in cash. Bank payouts will come with card payments.": "Hələlik icarəçi götürərkən ödənişi birbaşa sizə edir, adətən nağd. Bank ödənişləri kartla ödənişlə birlikdə gələcək.",
+  "You haven't listed anything yet": "Hələ heç nə yerləşdirməmisiniz",
+  "Earn from things you don't use every day. It takes 3 minutes.": "Hər gün istifadə etmədiyiniz əşyalardan qazanın. 3 dəqiqə çəkir.",
+  "Other": "Digər",
 };

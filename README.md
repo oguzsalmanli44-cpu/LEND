@@ -11,6 +11,9 @@ npm run build    # single self-contained file at dist/index.html
 
 The whole app lives in `src/App.tsx` and runs on sample data (no backend yet).
 
+Builds: `npm run build` makes the website (`dist/`, used by Vercel). `npm run build:single`
+makes one self-contained HTML file (`dist-single/index.html`) for sharing a preview.
+
 ## Features
 
 - Azerbaijani, Russian and English (`src/i18n/`), light and dark mode
@@ -29,6 +32,7 @@ The whole app lives in `src/App.tsx` and runs on sample data (no backend yet).
 - Delete my account (Settings), 18+ confirmation at sign-up
 - Admin "Stats & launch" tab: cookie-free visit counts and a switch to hide the example items
 - Link previews for WhatsApp/Telegram/Instagram (`public/og.jpg`, Open Graph tags in `index.html`)
+- Security rules for the browser (Content Security Policy in the built page, headers in `vercel.json`), crash screen, offline notice
 - Fonts are served from the site itself (`public/fonts/`, made by `python3 scripts/build-fonts.py`)
 
 ## Backend (Supabase)

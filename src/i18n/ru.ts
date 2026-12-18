@@ -880,4 +880,10 @@ export const RU: Record<string, string> = {
   "Message the owner in the app before you book. Ask anything.": "Напишите владельцу в приложении до бронирования. Спрашивайте что угодно.",
   "Pick your dates and see the full price. Pay the owner at pickup.": "Выберите даты и увидите полную цену. Оплата владельцу при получении.",
   "Real items from people in Baku.": "Настоящие вещи от людей в Баку.",
+  "You're offline. Changes will work again when the internet is back.": "Нет интернета. Всё снова заработает, когда связь вернётся.",
+  "💵 How you get paid": "💵 Как вы получаете оплату",
+  "For now the renter pays you directly at pickup, usually in cash. Bank payouts will come with card payments.": "Пока арендатор платит вам напрямую при получении, обычно наличными. Выплаты на карту появятся вместе с онлайн-оплатой.",
+  "You haven't listed anything yet": "Вы пока ничего не разместили",
+  "Earn from things you don't use every day. It takes 3 minutes.": "Зарабатывайте на вещах, которыми пользуетесь не каждый день. Это займёт 3 минуты.",
+  "Other": "Другое",
 };
