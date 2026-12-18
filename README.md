@@ -26,6 +26,10 @@ The whole app lives in `src/App.tsx` and runs on sample data (no backend yet).
 - Forgot password, edit listings, block unavailable days, report listings
 - Notification bell, shareable item links (`#item-<id>`), recently viewed
 - Privacy Policy and Terms of Use (`#privacy`, `#terms`)
+- Delete my account (Settings), 18+ confirmation at sign-up
+- Admin "Stats & launch" tab: cookie-free visit counts and a switch to hide the example items
+- Link previews for WhatsApp/Telegram/Instagram (`public/og.jpg`, Open Graph tags in `index.html`)
+- Fonts are served from the site itself (`public/fonts/`, made by `python3 scripts/build-fonts.py`)
 
 ## Backend (Supabase)
 
@@ -36,6 +40,14 @@ live chat, Ask Baku requests and points. The database schema and security rules
 are in `supabase/migrations/`; connection details in `src/supabase-config.ts`
 (the publishable key is public by design). Inside Claude's preview the app runs
 in demo mode with the example items.
+
+Fees: while renters pay owners in cash, LEND charges no service or protection fee.
+To start charging later, set `SERVICE_FEE_RATE` and `PROTECTION_FEE` in `src/App.tsx`
+and change `before_booking()` (see the comment in `supabase/migrations/004_no_fees_while_testing.sql`),
+and update the Terms first.
+
+Own domain: set the `SITE_URL` environment variable in Vercel (for example `https://lend.az`)
+so link previews use it; otherwise the Vercel production address is used.
 
 Not built yet: card payments and deposits, real ID verification, SMS/push notifications.
 

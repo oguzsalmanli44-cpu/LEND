@@ -1,7 +1,7 @@
 // Privacy Policy and Terms of Use, in Azerbaijani, Russian and English.
 // Put LEND's public contact email here when it exists. While it is empty, the pages show a notice instead.
 export const CONTACT_EMAIL = "";
-export const LEGAL_UPDATED = { az: "7 dekabr 2026", ru: "7 декабря 2026", en: "7 December 2026" };
+export const LEGAL_UPDATED = { az: "18 dekabr 2026", ru: "18 декабря 2026", en: "18 December 2026" };
 
 type Section = [string, string[]];
 type Doc = { title: string; intro: string; sections: Section[]; noEmail: string; contactLabel: string; updated: string };
@@ -20,7 +20,8 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Listings: what you write about your item (title, description, category, price, deposit, rules), the city and metro station for pickup, and the photos and videos you upload.",
           "Bookings: which item, the dates, delivery choice, the price, the booking status, pickup and return times, your rating, and a 6-digit pickup code.",
           "Messages between renters and owners, requests and offers on Ask Baku, and your points.",
-          "On your device only: your login session, language, light or dark mode and saved items are kept in your browser's storage.",
+          "On your device only, in your browser's storage: your login session, language, light or dark mode, saved items, recently viewed items and when you last opened notifications. LEND uses no advertising or tracking cookies.",
+          "Visit counts: to know how many people use LEND, we count page visits and actions such as a new listing or booking. We do this without cookies and without storing your IP address, and these numbers are not linked to your name.",
           "We do not collect card or bank details (LEND has no online payments yet), your precise location, or identity documents. The identity check shown in the app is a preview and uploads nothing.",
         ]],
         ["2. Why we use it", [
@@ -36,7 +37,7 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Supabase stores the database, files and logins (servers in the European Union, Ireland). Vercel hosts the website. Google is used only if you choose “Continue with Google”. These providers process data on our behalf, so your data may be stored outside Azerbaijan.",
         ]],
         ["5. How long we keep it", [
-          "We keep your data while your account exists. If you ask us to delete your account, we delete your data within 30 days, except where the law requires us to keep something longer.",
+          "We keep your data while your account exists. You can delete your account yourself at any time by tapping your name at the top, then Settings → Delete my account: your profile, listings, photos, videos, bookings and messages are removed immediately. Copies in our providers' backups disappear within 30 days. If you write to us instead, we delete your data within 30 days, except where the law requires us to keep something longer.",
         ]],
         ["6. Your rights", [
           "You can ask us to show you the data we hold about you, correct it, delete it, or stop using it. Write to the contact email below and we will answer within 30 days.",
@@ -45,7 +46,7 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "All connections are encrypted, and database rules make sure people can only see and change what they are allowed to. No system is perfectly secure, so please use a strong password and tell us if you notice anything wrong.",
         ]],
         ["8. Age", [
-          "LEND is for people aged 18 and over.",
+          "LEND is for people aged 18 and over. You confirm this when you create an account.",
         ]],
         ["9. Changes", [
           "If we change this policy, we will update the date at the top. If the change is important, we will tell you in the app.",
@@ -64,8 +65,9 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Elanlar: əşyanız haqqında yazdıqlarınız (ad, təsvir, kateqoriya, qiymət, depozit, qaydalar), götürmə üçün şəhər və metro stansiyası, yüklədiyiniz foto və videolar.",
           "Sifarişlər: hansı əşya, tarixlər, çatdırılma seçimi, qiymət, sifarişin statusu, götürmə və qaytarma vaxtı, verdiyiniz qiymət (reytinq) və 6 rəqəmli təhvil kodu.",
           "İcarəçi ilə sahib arasındakı mesajlar, “Bakıdan soruş” bölməsindəki sorğu və təkliflər, xallarınız.",
-          "Yalnız cihazınızda: giriş sessiyanız, dil, işıqlı və ya qaranlıq rejim və seçilmiş əşyalar brauzerinizin yaddaşında saxlanılır.",
-          "Kart və ya bank məlumatlarını (LEND-də hələ onlayn ödəniş yoxdur), dəqiq yerinizi və şəxsiyyət sənədlərini toplamırıq. Tətbiqdə göstərilən şəxsiyyət yoxlaması nümunədir və heç nə yükləmir.",
+          "Yalnız cihazınızda, brauzerin yaddaşında: giriş sessiyanız, dil, işıqlı və ya qaranlıq rejim, seçilmiş əşyalar, son baxdığınız əşyalar və bildirişləri sonuncu dəfə nə vaxt açdığınız. LEND reklam və ya izləmə kukiləri istifadə etmir.",
+          "Ziyarət sayı: LEND-dən neçə nəfərin istifadə etdiyini bilmək üçün səhifə ziyarətlərini və yeni elan və ya sifariş kimi hərəkətləri sayırıq. Bunu kukisiz və IP ünvanınızı saxlamadan edirik; bu rəqəmlər adınızla əlaqələndirilmir.",
+          "Kart və ya bank məlumatlarını (LEND-də hələ onlayn ödəniş yoxdur), dəqiq yerinizi və şəxsiyyət sənədlərini toplamırıq. LEND hələ şəxsiyyət yoxlaması etmir.",
         ]],
         ["2. Nə üçün istifadə edirik", [
           "Hesabınızı yaratmaq və idarə etmək, elanları göstərmək, sifarişləri qəbul edib idarə etmək, icarəçi ilə sahibin yazışmasını təmin etmək, eyni günün iki dəfə sifarişinin və sui-istifadənin qarşısını almaq, xalları hesablamaq və LEND-i yaxşılaşdırmaq üçün.",
@@ -80,7 +82,7 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Supabase verilənlər bazasını, faylları və girişləri saxlayır (serverlər Avropa İttifaqında, İrlandiyada). Vercel saytı yerləşdirir. Google yalnız “Google ilə davam et” seçdiyiniz halda istifadə olunur. Bu xidmətlər məlumatları bizim adımıza emal edir, buna görə məlumatlarınız Azərbaycandan kənarda saxlanıla bilər.",
         ]],
         ["5. Nə qədər saxlayırıq", [
-          "Hesabınız mövcud olduğu müddətdə məlumatlarınızı saxlayırıq. Hesabınızın silinməsini istəsəniz, qanunun daha uzun saxlamağı tələb etdiyi hallar istisna olmaqla, məlumatlarınızı 30 gün ərzində silirik.",
+          "Hesabınız mövcud olduğu müddətdə məlumatlarınızı saxlayırıq. Hesabınızı istənilən vaxt özünüz silə bilərsiniz: yuxarıda adınıza toxunun, sonra Ayarlar → Hesabımı sil. Profiliniz, elanlarınız, foto və videolarınız, sifarişləriniz və mesajlarınız dərhal silinir. Xidmət təminatçılarımızın ehtiyat nüsxələrindəki kopiyalar 30 gün ərzində yox olur. Bizə yazsanız, qanunun daha uzun saxlamağı tələb etdiyi hallar istisna olmaqla, məlumatlarınızı 30 gün ərzində silirik.",
         ]],
         ["6. Hüquqlarınız", [
           "Haqqınızda saxladığımız məlumatları görməyi, düzəltməyi, silməyi və ya istifadəsini dayandırmağı tələb edə bilərsiniz. Aşağıdakı əlaqə e-poçtuna yazın, 30 gün ərzində cavab verəcəyik.",
@@ -89,7 +91,7 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Bütün bağlantılar şifrələnir, verilənlər bazasının qaydaları isə hər kəsin yalnız icazəli olanı görüb dəyişə bilməsini təmin edir. Heç bir sistem tam təhlükəsiz deyil, ona görə güclü şifrə istifadə edin və nəsə qəribə görsəniz, bizə bildirin.",
         ]],
         ["8. Yaş", [
-          "LEND 18 yaş və yuxarı şəxslər üçündür.",
+          "LEND 18 yaş və yuxarı şəxslər üçündür. Hesab yaradarkən bunu təsdiq edirsiniz.",
         ]],
         ["9. Dəyişikliklər", [
           "Bu siyasəti dəyişsək, yuxarıdakı tarixi yeniləyəcəyik. Dəyişiklik vacibdirsə, tətbiqdə sizə xəbər verəcəyik.",
@@ -108,8 +110,9 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Объявления: то, что вы пишете о вещи (название, описание, категория, цена, залог, правила), город и станция метро для получения, загруженные фото и видео.",
           "Брони: какая вещь, даты, выбор доставки, цена, статус брони, время получения и возврата, ваша оценка и 6-значный код передачи.",
           "Сообщения между арендатором и владельцем, запросы и предложения в разделе «Спроси Баку», ваши баллы.",
-          "Только на вашем устройстве: сессия входа, язык, светлая или тёмная тема и избранное хранятся в памяти вашего браузера.",
-          "Мы не собираем данные карт и банковских счетов (онлайн-оплаты в LEND пока нет), ваше точное местоположение и документы, удостоверяющие личность. Проверка личности в приложении — демонстрация, она ничего не загружает.",
+          "Только на вашем устройстве, в памяти браузера: сессия входа, язык, светлая или тёмная тема, избранное, недавно просмотренные вещи и время, когда вы последний раз открывали уведомления. LEND не использует рекламные или отслеживающие cookie.",
+          "Подсчёт посещений: чтобы знать, сколько людей пользуется LEND, мы считаем посещения страниц и действия, например новое объявление или бронь. Мы делаем это без cookie и без сохранения вашего IP-адреса, и эти цифры не связаны с вашим именем.",
+          "Мы не собираем данные карт и банковских счетов (онлайн-оплаты в LEND пока нет), ваше точное местоположение и документы, удостоверяющие личность. LEND пока не проверяет личность.",
         ]],
         ["2. Зачем мы их используем", [
           "Чтобы создать и вести ваш аккаунт, показывать объявления, оформлять и вести брони, дать арендатору и владельцу общаться, не допускать двойных броней и злоупотреблений, начислять баллы и улучшать LEND.",
@@ -124,7 +127,7 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Supabase хранит базу данных, файлы и данные входа (серверы в Европейском союзе, Ирландия). Vercel размещает сайт. Google используется, только если вы выбираете «Продолжить с Google». Эти сервисы обрабатывают данные по нашему поручению, поэтому ваши данные могут храниться за пределами Азербайджана.",
         ]],
         ["5. Как долго мы храним данные", [
-          "Мы храним данные, пока существует ваш аккаунт. Если вы попросите удалить аккаунт, мы удалим данные в течение 30 дней, кроме случаев, когда закон требует хранить что-то дольше.",
+          "Мы храним данные, пока существует ваш аккаунт. Вы можете сами удалить аккаунт в любой момент: нажмите на своё имя вверху, затем Настройки → Удалить мой аккаунт. Профиль, объявления, фото, видео, брони и сообщения удаляются сразу. Копии в резервных копиях наших провайдеров исчезают в течение 30 дней. Если вы напишете нам, мы удалим данные в течение 30 дней, кроме случаев, когда закон требует хранить что-то дольше.",
         ]],
         ["6. Ваши права", [
           "Вы можете попросить показать данные, которые мы о вас храним, исправить их, удалить или прекратить их использование. Напишите на почту для связи ниже — мы ответим в течение 30 дней.",
@@ -133,7 +136,7 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Все соединения шифруются, а правила базы данных позволяют людям видеть и менять только то, что им разрешено. Ни одна система не защищена полностью, поэтому используйте надёжный пароль и сообщите нам, если заметите что-то странное.",
         ]],
         ["8. Возраст", [
-          "LEND предназначен для людей от 18 лет.",
+          "LEND предназначен для людей от 18 лет. Вы подтверждаете это при создании аккаунта.",
         ]],
         ["9. Изменения", [
           "Если мы изменим эту политику, мы обновим дату вверху страницы. О важных изменениях мы сообщим в приложении.",
@@ -161,7 +164,7 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Not allowed: weapons, drugs or medicines, alcohol and tobacco, stolen or counterfeit goods, animals, and anything that needs a licence the renter does not have.",
         ]],
         ["4. Booking and price", [
-          "The price shown when you book is the full price: the owner's price per day for the length you choose (the daily price, a lower weekly price from 7 days, or a lower monthly price from 28 days if the owner allows monthly rentals) times the number of days, plus a 10% service fee, a ₼5 protection fee when the item has a deposit, and ₼10 for delivery if chosen.",
+          "The price shown when you book is the full price: the owner's price per day for the length you choose (the daily price, a lower weekly price from 7 days, or a lower monthly price from 28 days if the owner allows monthly rentals) times the number of days, plus ₼10 for delivery if chosen. While LEND is being tested, LEND charges no service fee. If LEND starts charging a fee, it will be shown clearly before you book and these Terms will be updated first.",
           "During the testing phase LEND does not take online payments. The renter pays the owner directly, usually in cash at pickup, and the deposit is agreed between them and held by the owner until the item comes back.",
         ]],
         ["5. Handover and return", [
@@ -214,7 +217,7 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Qadağandır: silah, narkotik və ya dərman, spirtli içki və tütün, oğurlanmış və ya saxta mallar, heyvanlar və icarəçinin olmadığı lisenziya tələb edən hər şey.",
         ]],
         ["4. Sifariş və qiymət", [
-          "Sifariş zamanı göstərilən qiymət tam qiymətdir: seçdiyiniz müddət üçün sahibin gündəlik qiyməti (adi qiymət, 7 gündən aşağı həftəlik qiymət və ya sahib aylıq icarəyə icazə veribsə, 28 gündən aşağı aylıq qiymət) vurulsun günlərin sayına, üstəgəl 10% xidmət haqqı, əşyanın depoziti varsa ₼5 qoruma haqqı və seçilibsə ₼10 çatdırılma.",
+          "Sifariş zamanı göstərilən qiymət tam qiymətdir: seçdiyiniz müddət üçün sahibin gündəlik qiyməti (adi qiymət, 7 gündən aşağı həftəlik qiymət və ya sahib aylıq icarəyə icazə veribsə, 28 gündən aşağı aylıq qiymət) vurulsun günlərin sayına, üstəgəl seçilibsə ₼10 çatdırılma. LEND sınaq mərhələsində olduğu müddətdə LEND heç bir xidmət haqqı almır. LEND haqq almağa başlasa, bu, sifarişdən əvvəl aydın göstəriləcək və bu Şərtlər əvvəlcədən yenilənəcək.",
           "Sınaq mərhələsində LEND onlayn ödəniş qəbul etmir. İcarəçi ödənişi birbaşa sahibə, adətən götürərkən nağd edir; depozit tərəflər arasında razılaşdırılır və əşya qaytarılana qədər sahibdə qalır.",
         ]],
         ["5. Təhvil və qaytarma", [
@@ -267,7 +270,7 @@ export const LEGAL: Record<"privacy" | "terms", Record<"az" | "ru" | "en", Doc>>
           "Запрещено: оружие, наркотики и лекарства, алкоголь и табак, краденые и поддельные товары, животные, а также всё, что требует лицензии, которой нет у арендатора.",
         ]],
         ["4. Бронирование и цена", [
-          "Цена при бронировании — полная: цена владельца за день для выбранного срока (обычная, более низкая недельная от 7 дней или месячная от 28 дней, если владелец разрешает аренду на месяц), умноженная на число дней, плюс сервисный сбор 10%, плата за защиту ₼5, если у вещи есть залог, и ₼10 за доставку, если она выбрана.",
+          "Цена при бронировании — полная: цена владельца за день для выбранного срока (обычная, более низкая недельная от 7 дней или месячная от 28 дней, если владелец разрешает аренду на месяц), умноженная на число дней, плюс ₼10 за доставку, если она выбрана. Пока LEND тестируется, LEND не берёт сервисный сбор. Если LEND начнёт брать сбор, он будет чётко показан до бронирования, а эти Условия будут обновлены заранее.",
           "На этапе тестирования LEND не принимает онлайн-оплату. Арендатор платит владельцу напрямую, обычно наличными при получении; залог стороны согласуют между собой, и он хранится у владельца до возврата вещи.",
         ]],
         ["5. Передача и возврат", [

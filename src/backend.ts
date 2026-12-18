@@ -283,3 +283,51 @@ export async function activitySince(userId: string, since: string) {
   ]);
   return { messages: msgs.data || [], bookings: bookings.data || [], support: support.data || [] };
 }
+
+// Deletes the signed-in person's files, then their account and everything linked to it.
+export async function deleteMyAccount(userId: string) {
+  const store = sb().storage.from("listing-media");
+  for (;;) {
+    const { data, error } = await store.list(userId, { limit: 100 });
+    fail(error);
+    if (!data || data.length === 0) break;
+    const { error: e2 } = await store.remove(data.map(f => `${userId}/${f.name}`));
+    fail(e2);
+    if (data.length < 100) break;
+  }
+  const { error } = await sb().rpc("delete_my_account");
+  fail(error);
+  await sb().auth.signOut();
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith("lend-")) localStorage.removeItem(k);
+  } catch {}
+}
+
+// ── Launch switch and visit counts ─────────────────────────────────────────
+export async function getSetting(key: string) {
+  const { data, error } = await sb().from("app_settings").select("value").eq("key", key).maybeSingle();
+  fail(error);
+  return data?.value;
+}
+
+export async function setSetting(key: string, value: unknown) {
+  const { error } = await sb().from("app_settings").update({ value, updated_at: new Date().toISOString() }).eq("key", key);
+  fail(error);
+}
+
+// Counts a visit once per browser tab session, and item views. No cookies, no names.
+export function track(kind: "visit" | "view") {
+  try {
+    if (kind === "visit") {
+      if (sessionStorage.getItem("lend-counted")) return;
+      sessionStorage.setItem("lend-counted", "1");
+    }
+  } catch {}
+  sb().from("events").insert({ kind }).then(() => {}, () => {});
+}
+
+export async function adminStats() {
+  const { data, error } = await sb().rpc("admin_stats");
+  fail(error);
+  return data;
+}
