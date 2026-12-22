@@ -928,4 +928,5 @@ export const RU: Record<string, string> = {
   "Alert saved. Turn on notifications so we can tell you 🔔": "Оповещение сохранено. Включите уведомления, чтобы мы могли сообщить вам 🔔",
   "You can keep up to 10 alerts. Remove one first.": "Можно хранить до 10 оповещений. Сначала удалите одно.",
   "List your item first, then offer it here 👍": "Сначала разместите вещь, потом предложите её здесь 👍",
+  "Prefer email? Write to us:": "Удобнее по почте? Напишите нам:",
 };

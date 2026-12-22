@@ -1979,7 +1979,8 @@ export default function App() {
         </div>
         <div style={{ borderTop:"1px solid rgba(255,255,255,0.06)", paddingTop:"24px", display:"flex", justifyContent:"space-between", flexWrap:"wrap", gap:"12px" }}>
           <span style={{ fontSize:"12px", color:"rgba(255,255,255,0.6)" }}>© {new Date().getFullYear()} {t("lend. · Baku, Azerbaijan")}</span>
-          <span style={{ display:"flex", gap:"14px" }}>
+          <span style={{ display:"flex", gap:"14px", flexWrap:"wrap" }}>
+            {CONTACT_EMAIL && <a href={`mailto:${CONTACT_EMAIL}`} style={{ fontSize:"12px", color:"rgba(255,255,255,0.7)" }}>✉️ {CONTACT_EMAIL}</a>}
             <a href="#privacy" onClick={e=>{ e.preventDefault(); go("privacy"); }} style={{ fontSize:"12px", color:"rgba(255,255,255,0.7)" }}>{t("Privacy Policy")}</a>
             <a href="#terms" onClick={e=>{ e.preventDefault(); go("terms"); }} style={{ fontSize:"12px", color:"rgba(255,255,255,0.7)" }}>{t("Terms of Use")}</a>
             <a href="#help" onClick={e=>{ e.preventDefault(); go("help"); }} style={{ fontSize:"12px", color:"rgba(255,255,255,0.7)" }}>{t("Help center")}</a>
@@ -2352,6 +2353,11 @@ export default function App() {
               <button className="btn btn-green" onClick={sendSupportMsg} aria-label={t("Send")}>➤</button>
             </div>
           </div>
+          {CONTACT_EMAIL && (
+            <p style={{ fontSize:"14px", color:"var(--muted)", textAlign:"center", marginTop:"18px" }}>
+              ✉️ {t("Prefer email? Write to us:")} <a href={`mailto:${CONTACT_EMAIL}`} style={{ color:"var(--green-ink)", fontWeight:600, wordBreak:"break-all" }}>{CONTACT_EMAIL}</a>
+            </p>
+          )}
         </div>
       </div>
     );
@@ -2522,7 +2528,7 @@ export default function App() {
           <section className="card" style={{ padding:"18px 20px", maxWidth:"65ch" }}>
             <h2 style={{ fontSize:"18px", fontWeight:700, color:"var(--ink)", marginBottom:"6px" }}>{doc.contactLabel}</h2>
             {CONTACT_EMAIL
-              ? <div style={{ fontSize:"15px", color:"var(--ink2)", userSelect:"all" }}>{CONTACT_EMAIL}</div>
+              ? <a href={`mailto:${CONTACT_EMAIL}`} style={{ fontSize:"15px", color:"var(--green-ink)", fontWeight:600, wordBreak:"break-all" }}>{CONTACT_EMAIL}</a>
               : <div style={{ fontSize:"14px", color:"var(--muted)" }}>{doc.noEmail}</div>}
           </section>
         </article>

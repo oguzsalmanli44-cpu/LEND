@@ -905,4 +905,5 @@ export const AZ: Record<string, string> = {
   "Alert saved. Turn on notifications so we can tell you 🔔": "Bildiriş yadda saxlandı. Sizə xəbər verə bilməyimiz üçün bildirişləri aktiv edin 🔔",
   "You can keep up to 10 alerts. Remove one first.": "Ən çox 10 bildiriş saxlaya bilərsiniz. Əvvəlcə birini silin.",
   "List your item first, then offer it here 👍": "Əvvəlcə əşyanızı elan edin, sonra burada təklif edin 👍",
+  "Prefer email? Write to us:": "E-poçt daha rahatdır? Bizə yazın:",
 };

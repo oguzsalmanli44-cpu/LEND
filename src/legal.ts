@@ -1,6 +1,6 @@
 // Privacy Policy and Terms of Use, in Azerbaijani, Russian and English.
 // Put LEND's public contact email here when it exists. While it is empty, the pages show a notice instead.
-export const CONTACT_EMAIL = "";
+export const CONTACT_EMAIL = "lend.baku@gmail.com";
 export const LEGAL_UPDATED = { az: "18 dekabr 2026", ru: "18 декабря 2026", en: "18 December 2026" };
 
 type Section = [string, string[]];
