@@ -296,8 +296,8 @@ const isSuper = l => !l.isKit && l.ownerRating >= 4.9 && l.reviews >= 20;
 // Renter levels from points.
 const LEVELS = [
   { name:"Bronze", min:0,   perk:"Earn points on every rental" },
-  { name:"Silver", min:200, perk:"Priority answers from owners" },
-  { name:"Gold",   min:500, perk:"Free delivery on your next rental" },
+  { name:"Silver", min:200, perk:"Silver rewards are coming soon" },
+  { name:"Gold",   min:500, perk:"Gold rewards are coming soon" },
 ];
 const levelOf = pts => [...LEVELS].reverse().find(l => pts >= l.min);
 const nextLevel = pts => LEVELS.find(l => l.min > pts);
@@ -511,7 +511,9 @@ export default function App() {
     return { ...l, rating: mine?.avg_rating ? +mine.avg_rating : 5, reviews: mine?.ratings || 0, rentals: mine?.rentals || 0,
       ownerRating: ownerAvg, ownerReviews: n, ownerRentals: own.reduce((a, x) => a + x.rentals, 0) };
   };
-  const listings = [...dbItems, ...(samplesOn ? rawListings : [])].map(l => ({ ...localize(withStats(l)), example: LIVE && !l.real }));
+  const listings = [...dbItems, ...(samplesOn ? rawListings : [])].map(l => ({ ...localize(withStats(l)), example: LIVE && !l.real,
+    // Examples must not look like they have real ratings or rental history on the live site.
+    ...(LIVE && !l.real ? { reviews:0, rentals:0 } : {}) }));
 
   // A database row in the shape the screens use.
   const fromDb = r => ({
@@ -585,7 +587,7 @@ export default function App() {
     const sum = f => items.reduce((a, l) => a + (l[f] || 0), 0);
     const owners = new Set(items.map(l => l.owner)).size;
     return {
-      id:kit.id, isKit:true, kitItems:items, cat:"kits", emoji:kit.emoji, color:"#1A1A1A",
+      id:kit.id, isKit:true, example:LIVE, kitItems:items, cat:"kits", emoji:kit.emoji, color:"#1A1A1A",
       title:t(kit.title), desc:t(kit.desc), photo:items[0].photo, photos:items.map(l => l.photo),
       owner:t("{n} owners", { n:owners }), ownerRating:5, ownerJoined:"", city:"Baku", metro:items[0].metro,
       price:Math.round(sum("price") * (1 - KIT_DISCOUNT)), fullPrice:sum("price"),
@@ -711,6 +713,7 @@ export default function App() {
   };
 
   const handleBook = async () => {
+    if (LIVE && !selected.real) return; // example items cannot be booked
     if (!user) { setShowAuth(true); setAuthMode("signup"); return; }
     if (!range.start) { showNotif(t("Pick your dates first"), "error"); return; }
     const end = range.end || range.start;
@@ -757,13 +760,24 @@ export default function App() {
       last = row.status;
       setBooking(b => b && b.dbId === row.id ? { ...b, status:row.status, pickupAt: row.picked_up_at ? new Date(row.picked_up_at).toTimeString().slice(0,5) : b.pickupAt } : b);
       if (row.status === "active") showNotif("Pickup confirmed. Enjoy! 🙌");
-      if (row.status === "closed") { refreshPoints(); showNotif("Returned on time: +50 points. Deposit released ✓"); }
+      if (row.status === "closed") { refreshPoints(); showNotif("Return confirmed. Thanks! ✓"); }
     };
     const stop = api.watchBooking(booking.dbId, apply);
     // Backup for networks that block live connections: check every 5 seconds.
     const timer = setInterval(() => { if (last !== "closed" && last !== "cancelled") api.bookingStatus(booking.dbId).then(apply).catch(()=>{}); }, 5000);
     return () => { stop(); clearInterval(timer); };
   }, [booking?.dbId]);
+
+  const [bookSeen, setBookSeen] = useState(false);
+  useEffect(() => {
+    setBookSeen(false);
+    if (screen !== "listing" || !window.IntersectionObserver) return;
+    const el = document.getElementById("book-card");
+    if (!el) return;
+    const o = new IntersectionObserver(([e]) => setBookSeen(e.isIntersecting), { rootMargin:"0px 0px -120px 0px" });
+    o.observe(el);
+    return () => o.disconnect();
+  }, [screen, selected?.id, dbLoaded]);
 
   const handleLogin = async () => {
     if (LIVE) {
@@ -1027,8 +1041,8 @@ export default function App() {
         <button type="button" className="card-title" onClick={e=>{ e.stopPropagation(); openListing(item); }}>{item.title}</button>
         <div style={{ fontSize:"12px", color:"var(--muted)", marginBottom:"12px", display:"flex", alignItems:"center", gap:"6px", flexWrap:"wrap" }}>
           <MetroTag station={item.metro} city={item.city} />
-          <span style={{ color:"var(--muted2)" }}>·</span>
-          <span>{item.owner}</span>
+          {!item.example && <><span style={{ color:"var(--muted2)" }}>·</span>
+          <span>{item.owner}</span></>}
           {isSuper(item) && <span className="super">★ {t("Super Lender")}</span>}
         </div>
         <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-end" }}>
@@ -1039,7 +1053,7 @@ export default function App() {
             <div style={{ fontSize:"11px", color:"var(--green-ink)", fontWeight:600 }}>{item.monthly ? t("₼{n}/month", { n:monthRate(item) * 30 }) : t("₼{n} for a week", { n:weekRate(item) * 7 })}</div>
           </div>
           <div style={{ display:"flex", alignItems:"center", gap:"4px", fontSize:"12px", color:"var(--ink2)", fontWeight:600 }}>
-            {item.reviews > 0 ? <><span style={{ color:"#F59E0B" }}>★</span>{item.rating.toFixed(1)}
+            {item.example ? null : item.reviews > 0 ? <><span style={{ color:"#F59E0B" }}>★</span>{item.rating.toFixed(1)}
             <span style={{ color:"var(--muted2)", fontWeight:400 }}>({item.reviews})</span></> : <span style={{ color:"var(--green-ink)" }}>{t("New")}</span>}
           </div>
         </div>
@@ -1154,6 +1168,11 @@ export default function App() {
     .feed-info{position:absolute;left:0;right:0;bottom:0;padding:16px 16px calc(env(safe-area-inset-bottom,0px) + 84px);z-index:3;max-width:640px;}
     @media(min-width:769px){ .feed-info{padding-bottom:32px;} .feed-slide{max-width:520px;margin:0 auto;} }
     .tabs{display:none;}
+    .book-bar{display:none;}
+    @media(max-width:768px){
+      .book-bar{display:flex;position:fixed;left:0;right:0;bottom:calc(58px + env(safe-area-inset-bottom,0px));z-index:240;justify-content:space-between;align-items:center;gap:12px;padding:10px 16px;background:var(--nav);backdrop-filter:blur(16px);border-top:1px solid var(--line);transition:transform .25s,opacity .25s;}
+      .book-bar.off{opacity:0;transform:translateY(12px);pointer-events:none;}
+    }
     @media(max-width:768px){
       .tabs{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;z-index:250;background:var(--nav);backdrop-filter:blur(16px);border-top:1px solid var(--line);padding:6px 4px calc(env(safe-area-inset-bottom,0px) + 6px);}
       .tabs.dark{background:rgba(0,0,0,0.6);border-top-color:rgba(255,255,255,0.1);}
@@ -1194,6 +1213,16 @@ export default function App() {
     .dash-nav-btn{background:none;border:none;cursor:pointer;font-family:'DM Sans','Inter',sans-serif;font-size:13px;font-weight:500;padding:10px 16px;border-radius:10px;color:var(--muted);transition:all 0.15s;display:flex;align-items:center;gap:8px;width:100%;text-align:left;}
     .dash-nav-btn:hover{background:var(--soft2);color:var(--ink);}
     .dash-nav-btn.active{background:var(--g50);color:var(--green-ink);font-weight:600;}
+    @media(max-width:768px){
+      .dash-side{position:static!important;padding:14px!important;min-width:0;}
+      .dash-side>div:first-child{margin-bottom:10px!important;padding-bottom:12px!important;}
+      .dash-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}
+      .dash-tabs .dash-nav-btn{width:100%;padding:9px 10px;}
+      .dash-extra{display:flex;flex-wrap:wrap;margin-top:8px!important;padding-top:8px!important;}
+      .dash-extra .dash-nav-btn{width:auto;padding:8px 10px;}
+      .dash-stats{gap:8px!important;}
+      .dash-stats .card{padding:12px!important;min-width:0;overflow-wrap:anywhere;}
+    }
 
     /* Verify steps */
     .verify-box{border:2px dashed var(--line2);border-radius:20px;padding:32px;text-align:center;cursor:pointer;transition:all 0.2s;background:var(--soft);}
@@ -1305,6 +1334,7 @@ export default function App() {
       { from:"owner", key: q ? q.reply : "Thanks for your message! I'll answer properly in a few minutes.", vars:{ fee:DELIVERY_FEE, metro:item.metro || item.city } }] })), 1100);
   };
   const openChat = (item, renterId = null, renterName = null) => {
+    if (LIVE && !item.real) { showNotif("This is an example item, so there is no owner to message.", "error"); return; }
     if (!user) { setAuthMode("signup"); setShowAuth(true); return; }
     if (LIVE && item.real) {
       if (item.ownerId === user.id && !renterId) { showNotif("This is your own item", "error"); return; }
@@ -1737,7 +1767,7 @@ export default function App() {
           <div style={{ maxWidth:"520px", margin:"0 auto 32px", animation:"fadeUp 0.7s ease 0.15s both" }}>
             <div className="searchbar" style={{ padding:"10px 10px 10px 20px" }}>
               <span style={{ fontSize:"20px", marginRight:"8px" }}>🔍</span>
-              <input style={{ fontSize:"16px" }} placeholder={t("What do you want to rent?")} value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==="Enter"&&setScreen("browse")} />
+              <input style={{ fontSize:"16px" }} placeholder={t("What do you need?")} value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>e.key==="Enter"&&setScreen("browse")} />
               <button className="btn btn-green btn-lg" onClick={()=>setScreen("browse")}>{t("Search")}</button>
             </div>
           </div>
@@ -1751,17 +1781,36 @@ export default function App() {
         </div>
       </div>
 
-      {/* Stats */}
-      <div style={{ background:"var(--inverse)", padding:"36px 16px" }}>
-        <div style={{ maxWidth:"900px", margin:"0 auto", display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))", gap:"28px 16px" }}>
-          {[["₼0",t("to list your item")],["100%",t("goes to the owner")],["M",t("pickup near your metro")],["📆",t("weekly & monthly prices")]].map(([n,l])=>(
-            <div key={l} style={{ textAlign:"center" }}>
-              <div style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"36px", fontWeight:700, color:"#fff", marginBottom:"4px", minHeight:"1.2em", display:"flex", alignItems:"center", justifyContent:"center" }}>{n==="M" ? <span className="metro-m" style={{ width:"40px", height:"40px", fontSize:"20px", fontFamily:"'DM Sans','Inter',sans-serif" }}>M</span> : n}</div>
-              <div style={{ fontSize:"13px", color:"rgba(255,255,255,0.65)", fontWeight:400 }}>{l}</div>
-            </div>
-          ))}
+      {/* Featured */}
+      <div style={{ padding:"0 16px 80px", maxWidth:"1200px", margin:"0 auto" }}>
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"28px" }}>
+          <div>
+            <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"32px", fontWeight:700, letterSpacing:"-0.5px", color:"var(--ink)" }}>{t("Popular near you")}</h2>
+            <div style={{ fontSize:"13px", color:"var(--muted2)", marginTop:"4px" }}>{samplesOn ? t("Early preview: these are example listings while we launch.") : t("Real items from people in Baku.")}</div>
+          </div>
+          <button className="btn btn-outline" onClick={()=>{ setCat("all"); setMetroFilter("all"); go("browse"); }}>{t("View all →")}</button>
+        </div>
+        <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))", gap:"16px" }}>
+          {!dbLoaded && [0,1,2].map(i => <div key={"sk"+i} className="card skel-card"><div className="skel" style={{ height:"200px" }} /><div style={{ padding:"14px 16px", display:"grid", gap:"8px" }}><div className="skel" style={{ height:"14px", width:"70%" }} /><div className="skel" style={{ height:"12px", width:"45%" }} /><div className="skel" style={{ height:"22px", width:"30%" }} /></div></div>)}
+          {listings.slice(0,6).map(renderCard)}
         </div>
       </div>
+
+      {/* Recently viewed */}
+      {recent.map(id => findItem(id)).filter(Boolean).length > 0 && (
+        <div style={{ padding:"0 16px 64px", maxWidth:"1200px", margin:"0 auto" }}>
+          <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"24px", fontWeight:700, color:"var(--ink)", marginBottom:"14px" }}>👀 {t("Recently viewed")}</h2>
+          <div className="recent-row">
+            {recent.map(id => findItem(id)).filter(Boolean).map(it => (
+              <button key={it.id} type="button" className="recent-card" onClick={()=>openListing(it)}>
+                <ItemPhoto item={it} height="96px" radius="12px" emojiSize={32} />
+                <span style={{ fontSize:"13px", fontWeight:600, color:"var(--ink)", display:"block", marginTop:"6px", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{it.title}</span>
+                <span style={{ fontSize:"12px", color:"var(--green-ink)", fontWeight:700 }}>₼{it.price}{t("/day")}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* How it works */}
       <div style={{ padding:"80px 16px", maxWidth:"1000px", margin:"0 auto" }}>
@@ -1785,37 +1834,6 @@ export default function App() {
           ))}
         </div>
       </div>
-
-      {/* Featured */}
-      <div style={{ padding:"0 16px 80px", maxWidth:"1200px", margin:"0 auto" }}>
-        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"28px" }}>
-          <div>
-            <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"32px", fontWeight:700, letterSpacing:"-0.5px", color:"var(--ink)" }}>{t("Popular near you")}</h2>
-            <div style={{ fontSize:"13px", color:"var(--muted2)", marginTop:"4px" }}>{samplesOn ? t("Early preview: these are example listings while we launch.") : t("Real items from people in Baku.")}</div>
-          </div>
-          <button className="btn btn-outline" onClick={()=>{ setCat("all"); setMetroFilter("all"); go("browse"); }}>{t("View all →")}</button>
-        </div>
-        <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))", gap:"16px" }}>
-          {!dbLoaded && [0,1,2].map(i => <div key={"sk"+i} className="card skel-card"><div className="skel" style={{ height:"200px" }} /><div style={{ padding:"14px 16px", display:"grid", gap:"8px" }}><div className="skel" style={{ height:"14px", width:"70%" }} /><div className="skel" style={{ height:"12px", width:"45%" }} /><div className="skel" style={{ height:"22px", width:"30%" }} /></div></div>)}
-          {listings.slice(0,8).map(renderCard)}
-        </div>
-      </div>
-
-      {/* Recently viewed */}
-      {recent.map(id => findItem(id)).filter(Boolean).length > 0 && (
-        <div style={{ padding:"0 16px 64px", maxWidth:"1200px", margin:"0 auto" }}>
-          <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"24px", fontWeight:700, color:"var(--ink)", marginBottom:"14px" }}>👀 {t("Recently viewed")}</h2>
-          <div className="recent-row">
-            {recent.map(id => findItem(id)).filter(Boolean).map(it => (
-              <button key={it.id} type="button" className="recent-card" onClick={()=>openListing(it)}>
-                <ItemPhoto item={it} height="96px" radius="12px" emojiSize={32} />
-                <span style={{ fontSize:"13px", fontWeight:600, color:"var(--ink)", display:"block", marginTop:"6px", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{it.title}</span>
-                <span style={{ fontSize:"12px", color:"var(--green-ink)", fontWeight:700 }}>₼{it.price}{t("/day")}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Ready kits */}
       {kits.length > 0 && (
@@ -1879,28 +1897,6 @@ export default function App() {
               </button>
             ))}
           </div>
-        </div>
-      </div>
-
-      {/* What makes LEND different */}
-      <div style={{ padding:"0 16px 80px", maxWidth:"1200px", margin:"0 auto" }}>
-        <div style={{ marginBottom:"28px" }}>
-          <div style={{ fontSize:"12px", fontWeight:600, color:"var(--green-ink)", letterSpacing:"2px", textTransform:"uppercase", marginBottom:"10px" }}>{t("Only on lend.")}</div>
-          <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"clamp(28px,4vw,44px)", fontWeight:700, letterSpacing:"-0.5px", color:"var(--ink)", lineHeight:1.1 }}>{t("Built for renting, not just listing.")}</h2>
-        </div>
-        <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(240px,1fr))", gap:"16px" }}>
-          {[
-            { k:"₼", title:t("Rent vs buy"), desc:t("Every item shows what it costs new, so you see exactly how much you save by renting.") },
-            { k:"%", title:t("Longer = cheaper"), desc:t("Owners set cheaper weekly and monthly prices. The best price is applied automatically.") },
-            { k:"📸", title:t("Pickup photo check"), desc:t("Both sides snap the item's condition at handover. Disputes get settled with photos, not arguments.") },
-            { k:"🗓", title:t("Live calendar"), desc:t("See booked days before you ask. Pick your dates and the price updates instantly.") },
-          ].map((f,i)=>(
-            <div key={f.title} className="card" style={{ padding:"24px", animation:`fadeUp 0.5s ease ${i*0.06}s both` }}>
-              <div style={{ width:"44px", height:"44px", borderRadius:"12px", background:"var(--inverse)", color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", fontFamily:"'Fraunces','Lora',serif", fontSize:"20px", fontWeight:700, marginBottom:"16px" }}>{f.k}</div>
-              <div style={{ fontWeight:600, fontSize:"16px", color:"var(--ink)", marginBottom:"6px" }}>{f.title}</div>
-              <div style={{ fontSize:"13px", color:"var(--muted)", lineHeight:1.7 }}>{f.desc}</div>
-            </div>
-          ))}
         </div>
       </div>
 
@@ -2088,7 +2084,8 @@ export default function App() {
             </ItemPhoto>
 
             <div style={{ display:"flex", gap:"8px", margin:"24px 0 16px", flexWrap:"wrap" }}>
-              <Badge label={item.availability} color={item.availability===t("Available now")?"var(--g100)":"var(--y100)"} text={item.availability===t("Available now")?"var(--green-ink)":"var(--amber-ink)"} />
+              {item.example ? <Badge label={t("Example")} color="var(--soft2)" text="var(--muted)" />
+              : <Badge label={item.availability} color={item.availability===t("Available now")?"var(--g100)":"var(--y100)"} text={item.availability===t("Available now")?"var(--green-ink)":"var(--amber-ink)"} />}
               <Badge label={t(CATS.find(c=>c.id===item.cat)?.label || "") || ""} color="var(--b50)" text="var(--blue-ink)" />
               {item.deposit > 0 && <Badge label={t("₼{n} deposit", { n:item.deposit })} color="var(--p50)" text="var(--purple-ink)" />}
             </div>
@@ -2133,18 +2130,18 @@ export default function App() {
                       <div style={{ width:"56px", flexShrink:0 }}><ItemPhoto item={k} height="44px" radius="10px" emojiSize={22} /></div>
                       <div style={{ flex:1, minWidth:0 }}>
                         <div style={{ fontWeight:600, fontSize:"14px", color:"var(--ink)" }}>{k.title}</div>
-                        <div style={{ fontSize:"12px", color:"var(--muted)", display:"flex", gap:"6px", alignItems:"center", flexWrap:"wrap" }}><MetroTag station={k.metro} city={k.city} /> · {k.owner}</div>
+                        <div style={{ fontSize:"12px", color:"var(--muted)", display:"flex", gap:"6px", alignItems:"center", flexWrap:"wrap" }}><MetroTag station={k.metro} city={k.city} />{!k.example && <> · {k.owner}</>}</div>
                       </div>
                       <div style={{ fontSize:"13px", fontWeight:600, color:"var(--ink)" }}>₼{k.price}<span style={{ color:"var(--muted2)", fontWeight:400 }}>{t("/day")}</span></div>
                     </button>
                   ))}
                 </div>
-                <div style={{ fontSize:"12px", color:"var(--muted)", marginTop:"8px" }}>{t("Each owner confirms their item. Pick up each one near its metro, or choose delivery.")}</div>
+                <div style={{ fontSize:"12px", color:"var(--muted)", marginTop:"8px" }}>{t(item.example ? "An example of how a kit works. It cannot be booked yet." : "Each owner confirms their item. Pick up each one near its metro, or choose delivery.")}</div>
               </div>
             )}
 
             {/* Owner */}
-            {!item.isKit && <div className="card" style={{ padding:"16px 20px", marginBottom:"28px", display:"flex", alignItems:"center", gap:"14px", flexWrap:"wrap" }}>
+            {!item.isKit && !item.example && <div className="card" style={{ padding:"16px 20px", marginBottom:"28px", display:"flex", alignItems:"center", gap:"14px", flexWrap:"wrap" }}>
               <Avatar name={item.owner} src={item.ownerAvatar} size={48} bg="var(--green)" />
               <div style={{ flex:1, minWidth:0 }}>
                 <div style={{ fontWeight:600, fontSize:"15px", color:"var(--ink)", display:"flex", gap:"6px", alignItems:"center", flexWrap:"wrap" }}>{item.owner}{isSuper(item) && <span className="super">★ {t("Super Lender")}</span>}</div>
@@ -2196,8 +2193,30 @@ export default function App() {
             </>}
           </div>
 
+          {!item.example && !(user && item.ownerId === user.id) && (
+            <div className={`book-bar${bookSeen ? " off" : ""}`}>
+              <div style={{ minWidth:0 }}>
+                <span style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"22px", fontWeight:700, color:"var(--ink)" }}>₼{item.price}</span>
+                <span style={{ fontSize:"12px", color:"var(--muted)" }}>{t("/ day")}</span>
+              </div>
+              <button className="btn btn-green" tabIndex={bookSeen ? -1 : 0} onClick={()=>document.getElementById("book-card")?.scrollIntoView({ behavior:"smooth", block:"start" })}>{t("Choose dates")}</button>
+            </div>
+          )}
+
           {/* Booking card */}
-          <div style={{ position:"sticky", top:"90px" }}>
+          <div id="book-card" style={{ position:"sticky", top:"90px", scrollMarginTop:"84px" }}>
+            {item.example ? (
+            <div className="card" style={{ padding:"24px", boxShadow:"0 8px 32px rgba(0,0,0,0.08)" }}>
+              <div style={{ fontSize:"11px", fontWeight:700, letterSpacing:"1.5px", textTransform:"uppercase", color:"var(--amber-ink)", marginBottom:"8px" }}>👀 {t("Example listing")}</div>
+              <div style={{ display:"flex", alignItems:"baseline", gap:"4px", marginBottom:"10px" }}>
+                <span style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"40px", fontWeight:700, color:"var(--ink)" }}>₼{item.price}</span>
+                <span style={{ fontSize:"14px", color:"var(--muted2)" }}>{t("/ day")}</span>
+              </div>
+              <p style={{ fontSize:"14px", color:"var(--ink2)", lineHeight:1.7, marginBottom:"16px" }}>{t("This shows how LEND works. It is not a real item, so it cannot be booked. List one like it, or ask your neighbours for it.")}</p>
+              <button className="btn btn-green btn-lg btn-full" style={{ marginBottom:"10px" }} onClick={()=>{ if (!item.isKit) setListForm(f => ({ ...f, cat:item.cat })); go("list"); }}>{t("List yours and earn")}</button>
+              <button className="btn btn-outline btn-full" onClick={()=>{ setAskForm(f => ({ ...f, what:item.title.slice(0,80) })); go("ask"); }}>💬 {t("Ask neighbours for it")}</button>
+            </div>
+            ) : (
             <div className="card" style={{ padding:"24px", boxShadow:"0 8px 32px rgba(0,0,0,0.08)" }}>
               <div style={{ display:"flex", alignItems:"baseline", gap:"4px", marginBottom:"4px" }}>
                 <span style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"40px", fontWeight:700, color:"var(--ink)" }}>₼{item.price}</span>
@@ -2288,6 +2307,7 @@ export default function App() {
               </div>}
               <div style={{ textAlign:"center", fontSize:"12px", color:"var(--muted2)" }}>{t("No fees while we test · Pay the owner at pickup")}</div>
             </div>
+            )}
           </div>
         </div>
       </div>
@@ -2630,12 +2650,12 @@ export default function App() {
               <div className="feed-shade" />
               <div className="feed-side">
                 <button className="feed-btn" onClick={e=>toggleSave(it.id,e)} aria-label={t("Save")}>{saved.includes(it.id) ? "❤️" : "🤍"}</button>
-                {!it.isKit && <button className="feed-btn" onClick={()=>openChat(it)} aria-label={t("Message {o}", { o:it.owner })}>💬</button>}
+                {!it.isKit && !it.example && <button className="feed-btn" onClick={()=>openChat(it)} aria-label={t("Message {o}", { o:it.owner })}>💬</button>}
               </div>
               <div className="feed-info">
                 {it.isKit && <span className="pill-kit">🎁 {t("Ready kit")} · −{KIT_DISCOUNT*100}%</span>}
                 <div style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"28px", fontWeight:700, lineHeight:1.1, margin:"8px 0 6px", textWrap:"balance" }}>{it.title}</div>
-                <div style={{ fontSize:"13px", opacity:0.9, display:"flex", gap:"6px", alignItems:"center", flexWrap:"wrap" }}><MetroTag station={it.metro} city={it.city} light /> · {it.owner}{isSuper(it) && <span className="super">★ {t("Super Lender")}</span>}</div>
+                <div style={{ fontSize:"13px", opacity:0.9, display:"flex", gap:"6px", alignItems:"center", flexWrap:"wrap" }}><MetroTag station={it.metro} city={it.city} light /> · {it.example ? t("Example") : it.owner}{isSuper(it) && <span className="super">★ {t("Super Lender")}</span>}</div>
                 <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:"12px", marginTop:"14px" }}>
                   <div><span style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"30px", fontWeight:700 }}>₼{it.price}</span><span style={{ opacity:0.8 }}>{t("/day")}</span></div>
                   <button className="btn btn-green btn-lg" onClick={()=>openListing(it)}>{t("See dates →")}</button>
@@ -2697,13 +2717,12 @@ export default function App() {
                   <div style={{ fontSize:"12px", color:"var(--muted)", marginTop:"4px", display:"flex", gap:"6px", alignItems:"center", flexWrap:"wrap" }}>
                     <span>{r.who}</span> · <MetroTag station={r.metro} city="Baku" /> · <span>{t(r.when)}</span>{r.budget ? <> · <span>{t("up to ₼{n}/day", { n:r.budget })}</span></> : null}
                   </div>
-                  <div style={{ fontSize:"12px", color: r.answers ? "var(--green)" : "var(--muted2)", marginTop:"4px", fontWeight:600 }}>
+                  {r.example ? <div style={{ fontSize:"12px", color:"var(--muted2)", marginTop:"4px" }}>{t("Example")}</div> : <div style={{ fontSize:"12px", color: r.answers ? "var(--green)" : "var(--muted2)", marginTop:"4px", fontWeight:600 }}>
                     {r.real ? (r.answers ? t("{n} owners answered", { n:r.answers }) : t("No answers yet"))
                       : r.answers ? t("{n} owners answered", { n:r.answers + (did?1:0) }) : did ? t("{n} owners answered", { n:1 }) : t("No answers yet")}
-                    {r.example && <span style={{ color:"var(--muted2)", fontWeight:400 }}> · {t("Example")}</span>}
-                  </div>
+                  </div>}
                 </div>
-                {r.mine
+                {r.example ? null : r.mine
                   ? <Badge label={t("Your request")} />
                   : <button className={`btn ${did ? "btn-outline" : "btn-dark"}`} disabled={did}
                       onClick={()=>{ if (!user) { setAuthMode("signup"); setShowAuth(true); return; }
@@ -2823,8 +2842,10 @@ export default function App() {
           <div style={{ width:"80px", height:"80px", borderRadius:"50%", background:"var(--g100)", display:"flex", alignItems:"center", justifyContent:"center", margin:"0 auto 20px", fontSize:"36px", color:"var(--green-ink)", animation:"pop 0.5s cubic-bezier(0.34,1.56,0.64,1)" }}>✓</div>
           <h2 style={{ fontFamily:"'Fraunces','Lora',serif", fontSize:"clamp(30px,6vw,40px)", fontWeight:700, color:"var(--ink)", marginBottom:"10px" }}>{t("Booking confirmed!")}</h2>
           <p style={{ fontSize:"16px", color:"var(--muted)" }}>
-            <strong style={{ color:"var(--ink)" }}>{b.item.owner}</strong> {t("will confirm within 2 hours and message you {x}.", { x:t(b.delivery ? "a delivery time" : "the exact pickup spot") })}
+            {b.real ? t(b.delivery ? "Next step: message {o} to agree a delivery time." : "Next step: message {o} to agree the exact meeting spot.", { o:b.item.owner })
+              : <><strong style={{ color:"var(--ink)" }}>{b.item.owner}</strong> {t("will confirm within 2 hours and message you {x}.", { x:t(b.delivery ? "a delivery time" : "the exact pickup spot") })}</>}
           </p>
+          {b.real && <button className="btn btn-dark btn-lg" style={{ marginTop:"14px" }} onClick={()=>openChat(findItem(b.item.id) || b.item)}>💬 {t("Message {o}", { o:b.item.owner })}</button>}
         </div>
 
         <div className="card" style={{ overflow:"hidden", margin:"24px 0" }}>
@@ -2835,8 +2856,8 @@ export default function App() {
               [t("Dates"), `${fmtRange(b.start, b.end)} · ${daysLabel(b.days)}`],
               [t("Handover"), b.delivery ? t("Delivered to your door") : b.item.metro ? t("Pickup near {m} metro", { m:t(b.item.metro) }) : t("Pickup in {city}", { city:t(b.item.city) })],
               ...(b.discount ? [[t("Discount"), `−₼${b.discount}`]] : []),
-              [t("Total paid"), `₼${b.total}`],
-              [t("Deposit held"), b.item.deposit ? t("₼{n}, returned after a safe return", { n:b.item.deposit }) : t("None")],
+              [b.real ? t("To pay at pickup") : t("Total paid"), `₼${b.total}`],
+              [b.real ? t("Deposit at pickup") : t("Deposit held"), b.item.deposit ? t("₼{n}, returned after a safe return", { n:b.item.deposit }) : t("None")],
             ].map(([l,v])=>(
               <div key={l} style={{ display:"flex", justifyContent:"space-between", gap:"16px", fontSize:"14px", padding:"9px 0", borderBottom:"1px solid var(--line)" }}>
                 <span style={{ color:"var(--muted2)", flexShrink:0 }}>{l}</span>
@@ -2855,10 +2876,10 @@ export default function App() {
             <div className="card" style={{ padding:"20px", marginBottom:"16px" }}>
               <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", gap:"8px", marginBottom:"6px" }}>
                 <div style={{ fontWeight:700, fontSize:"16px", color:"var(--ink)" }}>👥 {t("Split with friends")}</div>
-                <div style={{ fontSize:"12px", fontWeight:600, color: paidCount===booking.split?"var(--green)":"var(--muted2)" }}>{t("{a} of {b} paid", { a:paidCount, b:booking.split })}</div>
+                {!booking.real && <div style={{ fontSize:"12px", fontWeight:600, color: paidCount===booking.split?"var(--green)":"var(--muted2)" }}>{t("{a} of {b} paid", { a:paidCount, b:booking.split })}</div>}
               </div>
               <p style={{ fontSize:"13px", color:"var(--muted)", marginBottom:"12px" }}>{t("Everyone pays ₼{n}. Send the invite to your friends.", { n:share })}</p>
-              <div style={{ display:"flex", flexDirection:"column", gap:"8px", marginBottom:"12px" }}>
+              {!booking.real && <div style={{ display:"flex", flexDirection:"column", gap:"8px", marginBottom:"12px" }}>
                 {booking.paid.map((pd,i)=>(
                   <div key={i} style={{ display:"flex", alignItems:"center", gap:"10px" }}>
                     <Avatar name={i===0 ? (user?.name || "Y") : String(i+1)} size={32} bg={pd ? "var(--green)" : "#9CA3AF"} />
@@ -2867,7 +2888,7 @@ export default function App() {
                       : <button className="btn btn-ghost" style={{ padding:"4px 10px", fontSize:"12px" }} onClick={()=>setBooking(bk=>({ ...bk, paid:bk.paid.map((x,j)=>j===i?true:x) }))}>{t("Demo: mark paid")}</button>}
                   </div>
                 ))}
-              </div>
+              </div>}
               <div style={{ background:"var(--soft)", borderRadius:"10px", padding:"10px 12px", fontSize:"13px", color:"var(--ink2)", marginBottom:"10px" }} id="invite-text">{invite}</div>
               <button className="btn btn-outline btn-full" onClick={()=>{
                 const done = () => showNotif("Invite copied. Paste it in WhatsApp 📋");
@@ -2896,7 +2917,7 @@ export default function App() {
                 </div>
                 <div style={{ fontSize:"13px", color:"var(--muted)", lineHeight:1.6, marginBottom:"10px" }}>
                   {booking.status === "booked"
-                    ? t("{o} scans it to start the rental. No scan, no handover, so the times are always clear.", { o:b.item.owner })
+                    ? t(booking.real ? "{o} types this code into LEND to start the rental, so the times are always clear." : "{o} scans it to start the rental. No scan, no handover, so the times are always clear.", { o:b.item.owner })
                     : t("Rental started at {time}. Return by {date}.", { time:booking.pickupAt, date:fmtDate(booking.end) })}
                 </div>
                 <div style={{ fontFamily:"monospace", fontSize:"20px", fontWeight:700, letterSpacing:"4px", color:"var(--ink)", marginBottom:"10px" }}>{booking.code.slice(0,3)} {booking.code.slice(3)}</div>
@@ -3215,7 +3236,7 @@ export default function App() {
       <div className="stack-mobile" style={{ maxWidth:"1100px", margin:"0 auto", padding:"90px 24px 60px", display:"grid", gridTemplateColumns:"220px 1fr", gap:"32px", alignItems:"start" }}>
 
         {/* Sidebar */}
-        <div className="card" style={{ padding:"20px", position:"sticky", top:"90px" }}>
+        <div className="card dash-side" style={{ padding:"20px", position:"sticky", top:"90px" }}>
           <div style={{ display:"flex", alignItems:"center", gap:"12px", marginBottom:"24px", paddingBottom:"20px", borderBottom:"1px solid var(--line)" }}>
             <Avatar name={user.name} src={user.avatar} size={44} bg="var(--green)" />
             <div>
@@ -3223,6 +3244,7 @@ export default function App() {
               <div style={{ fontSize:"12px", color:"var(--muted2)" }}>{t("Member since {y}", { y:user.joined })}</div>
             </div>
           </div>
+          <div className="dash-tabs no-scrollbar">
           {[
             { id:"overview",  icon:"◈", label:t("Overview") },
             { id:"bookings",  icon:"📅", label:t("My Bookings") },
@@ -3235,7 +3257,8 @@ export default function App() {
               <span>{item.icon}</span> {item.label}
             </button>
           ))}
-          <div style={{ marginTop:"16px", paddingTop:"16px", borderTop:"1px solid var(--line)" }}>
+          </div>
+          <div className="dash-extra" style={{ marginTop:"16px", paddingTop:"16px", borderTop:"1px solid var(--line)" }}>
             <button className="dash-nav-btn" onClick={()=>go("help")}><span>🛟</span> {t("Help & support")}</button>
             {user.isAdmin && <button className="dash-nav-btn" onClick={()=>go("admin")}><span>🛡</span> {t("Admin")}</button>}
             <button className="dash-nav-btn" onClick={()=>{ if (LIVE) api.signOut(); setUser(null); setScreen("home"); showNotif(t("Logged out")); }}>
@@ -3269,7 +3292,7 @@ export default function App() {
                 );
               })()}
 
-              <div className="stack-mobile" style={{ display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:"14px", marginBottom:"28px" }}>
+              <div className="dash-stats" style={{ display:"grid", gridTemplateColumns:"repeat(3,minmax(0,1fr))", gap:"14px", marginBottom:"28px" }}>
                 {[
                   { label:t("Active bookings"), value: LIVE ? String(myRentalsList.filter(r => r.status === "booked" || r.status === "active").length) : "1", icon:"📅", color:"var(--b50)" },
                   { label:t("Items listed"), value:`${myListings.length}`, icon:"📦", color:"var(--g50)" },
